@@ -49,18 +49,33 @@ export async function connect() {
     }, 3000)
   }
 
-  sock.ev.on('creds.update', saveCreds)
+  let pendingSave = Promise.resolve()
+  sock.ev.on('creds.update', () => {
+    pendingSave = pendingSave.then(() => saveCreds()).catch(err => logger.warn(`No pude guardar creds: ${err.message}`))
+  })
 
+  let closed = false
   sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
     if (connection === 'open') logger.info('Conectado a WhatsApp')
     if (connection === 'close') {
+      if (closed) return // evita reconectar dos veces
+      closed = true
+
       const code = lastDisconnect?.error?.output?.statusCode
       if (code === DisconnectReason.loggedOut) {
         logger.error('Sesión cerrada. Borra la colección wa_auth en Mongo y vuelve a vincular.')
         process.exit(1)
       }
+
       logger.warn(`Conexión cerrada (${code}). Reconectando...`)
-      connect()
+
+      // Espera a que las credenciales nuevas queden guardadas en Mongo
+      await pendingSave
+      // Apaga el socket viejo para que no pise las creds del nuevo
+      try { sock.ev.removeAllListeners() } catch {}
+      try { sock.end?.(undefined) } catch {}
+
+      setTimeout(() => connect().catch(err => logger.error(err, 'Error al reconectar')), 3000)
     }
   })
 
