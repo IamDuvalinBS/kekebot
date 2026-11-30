@@ -11,6 +11,8 @@ import { config } from './config.js'
 import { logger } from './logger.js'
 import { useMongoAuthState } from './mongoAuth.js'
 import { handleMessage } from './handler.js'
+import { dropGroup, norm } from './utils.js'
+import { getChat } from './database.js'
 
 export async function connect() {
   const { state, saveCreds } = await useMongoAuthState()
@@ -59,6 +61,25 @@ export async function connect() {
       }
       logger.warn(`Conexión cerrada (${code}). Reconectando...`)
       connect()
+    }
+  })
+
+  // Si alguien baneado (.ban) vuelve a entrar al grupo, se le saca otra vez
+  sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
+    if (action !== 'add') return
+    try {
+      const chat = await getChat(id)
+      if (!chat.banned?.length) return
+      for (const p of participants) {
+        const ids = (typeof p === 'string' ? [p] : [p.id, p.lid, p.phoneNumber]).filter(Boolean)
+        if (!ids.some(i => chat.banned.includes(norm(i)))) continue
+        const raw = typeof p === 'string' ? p : p.id
+        await sock.groupParticipantsUpdate(id, [raw], 'remove')
+        dropGroup(id)
+        await sock.sendMessage(id, { text: `🚫 @${raw.split('@')[0]} está baneado de este grupo.`, mentions: [raw] })
+      }
+    } catch (err) {
+      logger.warn(`No pude sacar a un baneado: ${err.message}`)
     }
   })
 

@@ -79,12 +79,14 @@ export function gameCard({ title, icon = '✰', banner, bannerEmoji = '', fields
 }
 
 // Plantilla de aparición (rw / rk)
-export function spawnCard({ title = 'RANDOM KEKE', name, emoji = '', rarity, extra = [], claimWith }) {
+export function spawnCard({ title = 'RANDOM KEKE', name, emoji = '', rarity, extra = [], bonus = [], claimWith }) {
   return [
     `${t(title)} ✰`, '',
     DECO,
     `${t('¡APARECIÓ ALGUIEN!')} 👀`, '',
     DECO2, '',
+    ...bonus.map(b => `> ${b}`),
+    ...(bonus.length ? [''] : []),
     `${t(`Apareció "${name}"`)} ${emoji}`.trimEnd(),
     `> ${t('Rareza')} : ${v(rarity.name)} ${rarity.emoji}`,
     ...extra.map(([l, val, e = '']) => `> ${t(l)} : ${v(val)} ${e}`.trimEnd()),
