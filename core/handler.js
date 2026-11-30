@@ -1,4 +1,4 @@
-import { jidNormalizedUser } from '@whiskeysockets/baileys'
+import { jidNormalizedUser } from './baileys.js'
 import { config } from './config.js'
 import { registry } from './loader.js'
 import { getUser } from './database.js'

@@ -1,6 +1,6 @@
 // Guarda la sesión de WhatsApp en MongoDB (no se pierde al reiniciar Render).
 import mongoose from 'mongoose'
-import { initAuthCreds, BufferJSON, proto } from '@whiskeysockets/baileys'
+import { initAuthCreds, BufferJSON, proto } from './baileys.js'
 
 export async function useMongoAuthState() {
   const col = mongoose.connection.db.collection('wa_auth')

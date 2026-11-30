@@ -11,6 +11,17 @@ const DEFAULTS = {
   PREFIXES: ['.', '!', '#', '/', '$'], // el primero es el principal (se muestra en el menú)
   BOT_TZ: 'America/Mexico_City'
 }
+
+// ═════════ BOTONES DEL MENÚ (dejas vacío = ese botón no aparece) ═════════
+const LINKS = {
+  channel: '', // 📢 CANAL OFICIAL
+  community: 'https://chat.whatsapp.com/DnWYpCBy9Eh1jTNiCSZ3LG', // 🧸 Comunidad
+  group: '', // 🌺 Grupo oficial
+  web: '' // ⚙️ Nuestra página
+}
+const SIGNATURE = '~ Team Keke 💚 ˓ˋ🐱ˊ˒' // firma que sale bajo el título del menú
+const CHANNEL_NAME = 'Keke Bot • Canal Oficial' // texto de "Reenviado de ..."
+
 // ════════════════════════════════════════════════════
 
 const env = key => process.env[key] || DEFAULTS[key]
@@ -20,6 +31,9 @@ const prefixList = (process.env.PREFIX ? process.env.PREFIX.split(/\s+/) : DEFAU
 export const config = {
   botName: 'Keke Bot',
   version: '1.0',
+  links: LINKS,
+  signature: SIGNATURE,
+  channelName: CHANNEL_NAME,
   currency: 'Kekecoins',
   currencyEmoji: '🪙',
   prefix: prefixList[0],

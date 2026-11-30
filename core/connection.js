@@ -1,10 +1,12 @@
 import pino from 'pino'
 import readline from 'node:readline/promises'
-import makeWASocket, {
+import {
+  makeWASocket,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
   Browsers
-} from '@whiskeysockets/baileys'
+} from './baileys.js'
 import { config } from './config.js'
 import { logger } from './logger.js'
 import { useMongoAuthState } from './mongoAuth.js'
@@ -14,11 +16,15 @@ export async function connect() {
   const { state, saveCreds } = await useMongoAuthState()
   const { version } = await fetchLatestBaileysVersion()
 
+  const silent = pino({ level: 'silent' })
   const sock = makeWASocket({
     version,
-    logger: pino({ level: 'silent' }),
-    auth: state,
-    browser: Browsers.ubuntu('Chrome'),
+    logger: silent,
+    auth: {
+      creds: state.creds,
+      keys: makeCacheableSignalKeyStore ? makeCacheableSignalKeyStore(state.keys, silent) : state.keys
+    },
+    browser: Browsers?.ubuntu ? Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '20.0.04'],
     printQRInTerminal: false,
     markOnlineOnConnect: false
   })
