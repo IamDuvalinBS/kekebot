@@ -5,14 +5,20 @@ import { initAuthCreds, BufferJSON, proto } from './baileys.js'
 export async function useMongoAuthState() {
   const col = mongoose.connection.db.collection('wa_auth')
 
-  const write = (data, id) =>
-    col.replaceOne({ _id: id }, JSON.parse(JSON.stringify(data, BufferJSON.replacer)), { upsert: true })
+  // Mongo solo acepta objetos como documento. Baileys también guarda strings/números/arrays
+  // (p. ej. los mapeos LID<->número), así que esos se envuelven en { __v: valor }.
+  const write = (data, id) => {
+    const v = JSON.parse(JSON.stringify(data, BufferJSON.replacer))
+    const isObj = v !== null && typeof v === 'object' && !Array.isArray(v)
+    return col.replaceOne({ _id: id }, isObj ? v : { __v: v }, { upsert: true })
+  }
 
   const read = async id => {
     const doc = await col.findOne({ _id: id })
     if (!doc) return null
     const { _id, ...rest } = doc
-    return JSON.parse(JSON.stringify(rest), BufferJSON.reviver)
+    const payload = Object.keys(rest).length === 1 && '__v' in rest ? rest.__v : rest
+    return JSON.parse(JSON.stringify(payload), BufferJSON.reviver)
   }
 
   const remove = id => col.deleteOne({ _id: id })
