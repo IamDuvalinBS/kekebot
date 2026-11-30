@@ -4,7 +4,7 @@ import 'dotenv/config'
 // Si existe una variable de entorno con el mismo nombre, esa tiene prioridad.
 const DEFAULTS = {
   MONGO_URI:
-    'mongodb+srv://itspizzamc_db_user:ByDuvalincitoMC@cluster0.i5bryqz.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0',
+    'mongodb+srv://itspizzamc_db_user:q6Qh6MFNWCjCqF2B@cluster0.iurkspb.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0',
   DB_NAME: 'kekebot',
   PAIRING_NUMBER: '', // número del bot con código de país, sin + (ej: 521234567890). Vacío = lo pregunta en consola
   OWNERS: '', // números owner separados por coma
