@@ -53,10 +53,13 @@ export async function handleMessage(sock, msg) {
     if (await p.before(ctx)) return
   }
 
-  if (!body.startsWith(config.prefix)) return
-  const [name, ...args] = body.slice(config.prefix.length).trim().split(/\s+/)
+  const prefix = config.prefixes.find(p => body.startsWith(p))
+  if (!prefix) return
+  const [name, ...args] = body.slice(prefix.length).trim().split(/\s+/)
+  if (!name) return
   const cmd = registry.commands.get(name.toLowerCase())
   if (!cmd) return
+  ctx.usedPrefix = prefix
 
   // ───── Flags del plugin ─────
   if (cmd.owner && !isOwner) return reply(denied('Solo mi owner puede usar este comando'))

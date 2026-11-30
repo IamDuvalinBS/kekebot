@@ -1,4 +1,5 @@
 import pino from 'pino'
+import readline from 'node:readline/promises'
 import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
@@ -24,12 +25,18 @@ export async function connect() {
 
   // Vinculación por código (sin QR)
   if (!sock.authState.creds.registered) {
-    if (!config.pairingNumber) {
-      logger.error('Define PAIRING_NUMBER para vincular el bot')
+    let number = config.pairingNumber
+    if (!number && process.stdin.isTTY) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+      number = (await rl.question('Número del bot con código de país (sin +): ')).replace(/\D/g, '')
+      rl.close()
+    }
+    if (!number) {
+      logger.error('Define PAIRING_NUMBER en core/config.js o en las variables de entorno')
       process.exit(1)
     }
     setTimeout(async () => {
-      const code = await sock.requestPairingCode(config.pairingNumber)
+      const code = await sock.requestPairingCode(number)
       logger.info(`CÓDIGO DE VINCULACIÓN: ${code}`)
     }, 3000)
   }

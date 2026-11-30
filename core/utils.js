@@ -25,3 +25,21 @@ export const getMentioned = msg =>
 
 // Fecha actual según la zona horaria configurada
 export const nowInTz = tz => new Date(new Date().toLocaleString('en-US', { timeZone: tz }))
+
+export const shuffle = arr => [...arr].sort(() => Math.random() - 0.5)
+export const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+// Acepta: 5000, 5,000, 5k, 1.5m, all, todo
+export function parseAmount(input, max = 0) {
+  const s = String(input ?? '').toLowerCase().replace(/,/g, '').trim()
+  if (['all', 'todo'].includes(s)) return max
+  const m = s.match(/^(\d+(?:\.\d+)?)([km])?$/)
+  if (!m) return NaN
+  return Math.floor(Number(m[1]) * ({ k: 1e3, m: 1e6 }[m[2]] || 1))
+}
+
+export async function fetchBuffer(url) {
+  const res = await fetch(url, { headers: { 'User-Agent': 'KekeBot/1.0' }, signal: AbortSignal.timeout(20000) })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return Buffer.from(await res.arrayBuffer())
+}
