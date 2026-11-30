@@ -17,23 +17,33 @@ function getText(msg) {
 }
 
 export async function handleMessage(sock, msg) {
-  if (!msg.message || msg.key.fromMe) return
+  if (!msg.message) return
   msg.message = unwrapMessage(msg.message) || msg.message
+
+  // Mensajes escritos desde la cuenta del propio bot (el dueño del número principal)
+  const fromMe = !!msg.key.fromMe
+  // Ignora mensajes viejos (historial) para no ejecutar comandos antiguos
+  if (fromMe && Date.now() / 1000 - Number(msg.messageTimestamp || 0) > 60) return
 
   const from = msg.key.remoteJid
   if (!from || from === 'status@broadcast') return
 
   const isGroup = from.endsWith('@g.us')
-  const sender = jidNormalizedUser(msg.key.participant || from)
+  const sender = fromMe
+    ? jidNormalizedUser(sock.user?.id || from)
+    : jidNormalizedUser(msg.key.participant || from)
   const number = sender.split('@')[0]
   const body = getText(msg).trim()
-  const isOwner = config.owners.includes(number)
+  // El dueño del bot principal (fromMe) siempre cuenta como owner
+  const isOwner = fromMe || config.owners.includes(number)
 
   // ───── Comando (si lo hay) ─────
   const prefix = config.prefixes.find(p => body.startsWith(p))
   const [rawName, ...args] = prefix ? body.slice(prefix.length).trim().split(/\s+/) : []
   const name = rawName?.toLowerCase()
   const cmd = name ? registry.commands.get(name) : undefined
+
+  if (fromMe && !cmd) return
 
   // ───── Bot apagado en este grupo (.keke off): solo responde a .keke ─────
   const chat = isGroup ? await getChat(from) : null
