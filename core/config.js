@@ -4,7 +4,7 @@ import 'dotenv/config'
 // Si existe una variable de entorno con el mismo nombre, esa tiene prioridad.
 const DEFAULTS = {
   MONGO_URI:
-    'mongodb+srv://itspizzamc_db_user:q6Qh6MFNWCjCqF2B@cluster0.iurkspb.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0',
+    '',
   DB_NAME: 'kekebot',
   PAIRING_NUMBER: '', // número del bot con código de país, sin + (ej: 521234567890). Vacío = lo pregunta en consola
   OWNERS: '', // números owner separados por coma
@@ -25,8 +25,8 @@ const CHANNEL_NAME = 'Keke Bot • Canal Oficial' // texto de "Reenviado de ..."
 // ════════════════════════════════════════════════════
 
 const env = key => process.env[key] || DEFAULTS[key]
-// En variables de entorno: PREFIX=". ! # /" (separados por espacio)
-const prefixList = (process.env.PREFIX ? process.env.PREFIX.split(/\s+/) : DEFAULTS.PREFIXES).filter(Boolean)
+// En variables de entorno: BOT_PREFIX=". ! # /" (separados por espacio)
+const prefixList = (process.env.BOT_PREFIX ? process.env.BOT_PREFIX.split(/\s+/) : DEFAULTS.PREFIXES).filter(Boolean)
 
 export const config = {
   botName: 'Keke Bot',
