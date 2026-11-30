@@ -1,4 +1,4 @@
-# Keke Bot (Node + Baileys + MongoDB)
+# Keke Bot (Node + Baileys de Fer + MongoDB)
 
 ```
 keke/
@@ -54,3 +54,9 @@ Hook sin comando: añade `before(ctx)` (devuelve true para cortar).
 
 ## Prefijos
 En `core/config.js` → `PREFIXES` (por defecto `. ! # / $`). Agrega o quita los que quieras.
+
+## Menú con foto y botones
+- Foto: `photo/menu.jpg` (cámbiala por otra cuando quieras).
+- Botones: `LINKS` en `core/config.js` (canal, comunidad, grupo, página). Los vacíos no aparecen.
+- Si falla el desplegable, el bot manda la tarjeta con foto (estilo kiss) y, como último recurso, texto.
+- Baileys se importa solo desde `core/baileys.js`.

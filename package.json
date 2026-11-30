@@ -7,9 +7,11 @@
     "start": "node index.js",
     "dev": "HOT_RELOAD=true node index.js"
   },
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.9",
+    "@fer2809fl/baileys": "github:Fer2809fl/baileys#main",
     "dotenv": "^16.4.5",
     "mongoose": "^8.5.0",
     "pino": "^9.0.0"
