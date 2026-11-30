@@ -9,7 +9,7 @@ process.on('unhandledRejection', err => logger.error(err, 'unhandledRejection'))
 process.on('uncaughtException', err => logger.error(err, 'uncaughtException'))
 
 if (!config.mongoUri) {
-  logger.error('Falta MONGO_URI en las variables de entorno')
+  logger.error('Falta MONGO_URI en core/config.js')
   process.exit(1)
 }
 

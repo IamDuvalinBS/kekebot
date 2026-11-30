@@ -13,7 +13,10 @@ keke/
 │  └─ style.js       → estilo de TODOS los mensajes
 └─ src/              → solo comandos
    ├─ bot/       ping.js, menu.js
-   └─ economia/  daily, semanal, navidad, work, crime, mine, bal, baltop, eshop
+   ├─ economia/  daily, semanal, navidad, work, crime, mine, bal, baltop, eshop
+   ├─ casino/    penal, bj
+   ├─ random/    rk, c
+   └─ gacha/     rw, harem, yanderandom (owner)
 ```
 
 ## Termux
@@ -21,14 +24,14 @@ keke/
 pkg update && pkg upgrade -y
 pkg install nodejs-lts git -y
 cd keke && npm install
-nano .env        # PAIRING_NUMBER y OWNERS
+nano core/config.js   # PAIRING_NUMBER y OWNERS (opcional: se pregunta al iniciar)
 npm start
 ```
 Sale un código en consola → WhatsApp > Dispositivos vinculados > Vincular con número.
 
 ## Render
 Build: `npm install` · Start: `npm start`
-Variables: MONGO_URI, PAIRING_NUMBER, OWNERS (el .env no se sube a GitHub).
+Los datos ya están en core/config.js. Usa un repositorio PRIVADO en GitHub.
 En Mongo Atlas: Network Access → 0.0.0.0/0.
 
 ## Crear un comando
@@ -48,3 +51,6 @@ export default {
 ```
 La carpeta define la categoría del menú; el menú se arma solo.
 Hook sin comando: añade `before(ctx)` (devuelve true para cortar).
+
+## Prefijos
+En `core/config.js` → `PREFIXES` (por defecto `. ! # / $`). Agrega o quita los que quieras.
