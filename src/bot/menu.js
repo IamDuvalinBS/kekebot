@@ -27,14 +27,16 @@ const CATEGORIES = {
   juegos: 'JUEGOS',
   casino: 'CASINO',
   economia: 'ECONOMÍA',
+  perfil: 'PERFIL',
   random: 'RANDOM',
   gacha: 'GACHA',
+  admin: 'ADMINISTRACIÓN 👮',
   musica: 'MUSICA'
 }
 
 export default {
   name: 'menu',
-  aliases: ['help', 'ayuda'],
+  aliases: ['help', 'ayuda', 'comandos', 'cmds', 'm'],
   description: 'Ver este menú',
   async run({ sock, from, msg, reply, number, sender, user }) {
     const groups = {}
@@ -59,7 +61,8 @@ export default {
       `⁺₊✧ ${t('Nombre')} : ${v(config.botName)}`,
       `⁺₊✧ ${t('Estado')} : ${v(user.premium ? 'Premium' : 'Gratis')} ${user.premium ? '👑' : ''}`.trimEnd(),
       `⁺₊✧ ${t('Usuario')} : ${v('@' + number)}`,
-      `⁺₊✧ ${t(config.currency)} : ${v(fmt(user.coins))} ${config.currencyEmoji}`,
+      `⁺₊✧ ${t('En mano')} : ${v(fmt(user.coins))} ${config.currencyEmoji}`,
+      `⁺₊✧ ${t('En banco')} : ${v(fmt(user.bank || 0))} 🏦`,
       `⁺₊✧ ${t('Versión')} : ${v(config.version)}`,
       BOX_BOTTOM,
       '',
@@ -76,7 +79,7 @@ export default {
       out.push(LINE, '', t(CATEGORIES[cat] || cat.toUpperCase()))
       cmds.forEach((c, i) => {
         const names = [c.name, c.aliases?.[0]].filter(Boolean).map(n => config.prefix + n).join(' / ')
-        out.push(`➜ ${t(names)} - ${c.description}`)
+        out.push(`➜ ${t(names)} - ${c.description}${c.admin ? ' (Admin)' : ''}`)
         if (i < cmds.length - 1) out.push(SEPARATORS[i % 2])
       })
       out.push('')
