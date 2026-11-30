@@ -1,15 +1,17 @@
 import { card, money, t, v } from '../../core/style.js'
 import { SHOP, findItem, itemLevel } from '../../core/economy.js'
+import { User } from '../../core/database.js'
 
 const BUY = ['comprar', 'buy']
 const UP = ['mejorar', 'up', 'upgrade']
+const MAX_QTY = 10
 const base = { title: 'ESHOP', icon: '🛍️' }
 
 export default {
   name: 'eshop',
-  aliases: ['shop', 'tienda'],
+  aliases: ['shop', 'tienda', 'store'],
   description: 'Tienda: .eshop comprar / mejorar',
-  async run({ args, user, reply, config }) {
+  async run({ args, user, sender, reply, config }) {
     const [sub, ...rest] = args
     const p = config.prefix
 
@@ -17,23 +19,62 @@ export default {
     if (!sub) {
       const lines = []
       for (const item of Object.values(SHOP)) {
-        const lvl = itemLevel(user, item.id)
         lines.push(`${item.emoji} ${t(item.name)}`)
         lines.push(`☆ ${t('Precio')} » ${v(money(item.price))} 🪙`)
-        lines.push(`☆ ${t('Bufo')} » ${v(`+${item.buffPerLevel * 100}% por nivel (máx. ${item.maxLevel})`)}`)
-        lines.push(`☆ ${t('Tu nivel')} » ${v(lvl ? `${lvl}/${item.maxLevel}` : 'No la tienes')}`)
-        if (lvl && lvl < item.maxLevel) lines.push(`☆ ${t('Mejora')} » ${v(money(item.upgradeCost(lvl)))} 🪙`)
+        if (item.kind === 'consumable') {
+          lines.push(`☆ ${t('Sirve para')} » ${v(item.desc)}`)
+          lines.push(`☆ ${t('Tienes')} » ${v(String(user[item.field] || 0))}`)
+        } else {
+          const lvl = itemLevel(user, item.id)
+          lines.push(`☆ ${t('Bufo')} » ${v(`+${item.buffPerLevel * 100}% por nivel (máx. ${item.maxLevel})`)}`)
+          lines.push(`☆ ${t('Tu nivel')} » ${v(lvl ? `${lvl}/${item.maxLevel}` : 'No la tienes')}`)
+          if (lvl && lvl < item.maxLevel) lines.push(`☆ ${t('Mejora')} » ${v(money(item.upgradeCost(lvl)))} 🪙`)
+        }
         lines.push('')
       }
       lines.push(`${t('Comprar')} » ${v(`${p}eshop comprar aura`)}`)
+      lines.push(`${t('Anillo')} » ${v(`${p}eshop comprar keke`)}`)
       lines.push(`${t('Mejorar')} » ${v(`${p}eshop mejorar aura`)}`)
       return reply(card({ ...base, intro: 'Bienvenido a la tienda', lines, outro: 'INVIERTE CON SABIDURÍA' }))
     }
+
+    // cantidad opcional al final (solo consumibles): .eshop comprar keke 2
+    let qty = 1
+    if (rest.length > 1 && /^\d+$/.test(rest[rest.length - 1])) qty = Math.min(MAX_QTY, Math.max(1, parseInt(rest.pop())))
 
     const item = findItem(rest.join(' '))
     if (!item) {
       return reply(card({ ...base, intro: 'No encontré ese objeto', fields: [['Ejemplo', `${p}eshop comprar aura`, '💡']] }))
     }
+
+    // ───── Consumibles (Keke Anillo) ─────
+    if (item.kind === 'consumable') {
+      if (!BUY.includes(sub)) {
+        return reply(card({ ...base, intro: `${item.name} no se puede mejorar`, fields: [['Cómpralo', `${p}eshop comprar ${item.id}`, '💡']] }))
+      }
+      const cost = item.price * qty
+      const after = await User.findOneAndUpdate(
+        { jid: sender, coins: { $gte: cost } },
+        { $inc: { coins: -cost, [item.field]: qty } },
+        { new: true }
+      )
+      if (!after) {
+        return reply(card({ ...base, intro: 'No te alcanza (el banco no cuenta, retira primero)', fields: [['Te faltan', money(cost - user.coins), '😿']] }))
+      }
+      return reply(
+        card({
+          ...base,
+          intro: `¡Compraste ${qty > 1 ? `${qty}x ` : ''}${item.name}!`,
+          fields: [
+            ['Costo', money(cost, '-'), '🪙'],
+            ['Tienes', String(after[item.field]), item.emoji],
+            ['Úsalo en', `${p}marry @usuario`, '💕']
+          ],
+          outro: 'QUE SEA PARA SIEMPRE'
+        })
+      )
+    }
+
     const lvl = itemLevel(user, item.id)
 
     // ───── Comprar ─────

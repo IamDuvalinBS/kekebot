@@ -2,11 +2,11 @@ import { card, cooldownCard, money } from '../../core/style.js'
 import { cooldownLeft, setCooldown } from '../../core/economy.js'
 
 const WEEK = 7 * 86_400_000
-const REWARD = 250_000
+const REWARD = 60_000 // antes 250,000
 
 export default {
   name: 'semanal',
-  aliases: ['weekly'],
+  aliases: ['weekly', 'semana', 'semanalmente'],
   description: 'Recompensa semanal',
   async run({ user, reply }) {
     const left = cooldownLeft(user, 'semanal')

@@ -1,12 +1,13 @@
 import { card, cooldownCard, money, note } from '../../core/style.js'
 
 const DAY = 86_400_000
-const BASE = 30_000 // día 1
-const STEP = 500 // + por cada día de racha
-const MAX = 100_000 // tope
+const BASE = 10_000 // día 1 (antes 30,000)
+const STEP = 250 // + por cada día de racha
+const MAX = 25_000 // tope (antes 100,000)
 
 export default {
   name: 'daily',
+  aliases: ['diario', 'dia', 'dailyreward'],
   description: 'Recompensa diaria con racha',
   async run({ user, reply }) {
     const left = user.lastDaily + DAY - Date.now()

@@ -1,34 +1,43 @@
 import { card } from '../../core/style.js'
 import { config } from '../../core/config.js'
-import { fmt, getMentioned } from '../../core/utils.js'
+import { fmt, getTarget, tag } from '../../core/utils.js'
 import { getUser } from '../../core/database.js'
 import { SHOP, itemLevel, getBuff } from '../../core/economy.js'
 
 export default {
   name: 'bal',
-  aliases: ['banco'],
-  description: 'Ver tu balance',
-  async run({ msg, user, reply }) {
-    const target = getMentioned(msg)[0]
-    const u = target ? await getUser(target) : user
+  aliases: ['balance', 'banco', 'cartera', 'saldo', 'dinero', 'money'],
+  description: 'Ver tu balance (o el de otra persona)',
+  async run({ msg, sender, user, reply }) {
+    // Mención, mensaje respondido o tú mismo
+    const target = getTarget(msg) || sender
+    const own = target === sender
+    const u = own ? user : await getUser(target)
+
+    const hand = u.coins || 0
+    const bank = u.bank || 0
     const buff = getBuff(u)
     const aura = itemLevel(u, 'aura')
 
-    const fields = [
-      [config.currency, fmt(u.coins), '🪙'],
+    const fields = [['Usuario', tag(target), '👤']]
+    if (u.name) fields.push(['Nombre', u.name, '✨'])
+    fields.push(
+      ['En mano', `${fmt(hand)} ${config.currency}`, '👛'],
+      ['En banco', `${fmt(bank)} ${config.currency}`, '🏦'],
+      ['Total', `${fmt(hand + bank)} ${config.currency}`, '🪙'],
       ['Racha', `${u.streak} días`, '🔥']
-    ]
+    )
     if (aura) fields.push([SHOP.aura.name, `Nivel ${aura}`, '🧥'], ['Bufo', `+${Math.round(buff * 100)}%`, '📈'])
 
     await reply(
       card({
-        title: 'BANCO',
+        title: 'BALANCE',
         icon: '🏦',
-        intro: target ? `Balance de @${u.jid.split('@')[0]}` : 'Este es tu balance',
+        intro: own ? 'Este es tu balance' : `Balance de ${tag(target)}`,
         fields,
-        outro: 'CUIDA TUS KEKECOINS'
+        outro: 'LO DEL BANCO NO SE PUEDE ROBAR'
       }),
-      { mentions: target ? [target] : [] }
+      { mentions: [target] }
     )
   }
 }

@@ -4,16 +4,16 @@ import { cooldownLeft, setCooldown, withBuff } from '../../core/economy.js'
 
 const COOLDOWN = 20 * 60_000
 const ORES = [
-  { name: 'Carbón', emoji: '⚫', weight: 40, min: 3_000, max: 6_000 },
-  { name: 'Hierro', emoji: '🔩', weight: 30, min: 6_000, max: 10_000 },
-  { name: 'Oro', emoji: '🥇', weight: 18, min: 10_000, max: 18_000 },
-  { name: 'Diamante', emoji: '💎', weight: 9, min: 20_000, max: 35_000 },
-  { name: 'Esmeralda', emoji: '💚', weight: 3, min: 30_000, max: 50_000 }
+  { name: 'Carbón', emoji: '⚫', weight: 40, min: 800, max: 1_500 },
+  { name: 'Hierro', emoji: '🔩', weight: 30, min: 1_500, max: 2_500 },
+  { name: 'Oro', emoji: '🥇', weight: 18, min: 2_500, max: 4_500 },
+  { name: 'Diamante', emoji: '💎', weight: 9, min: 5_000, max: 9_000 },
+  { name: 'Esmeralda', emoji: '💚', weight: 3, min: 8_000, max: 14_000 }
 ]
 
 export default {
   name: 'mine',
-  aliases: ['minar'],
+  aliases: ['minar', 'mina', 'picar'],
   description: 'Mina minerales y véndelos',
   async run({ user, reply }) {
     const left = cooldownLeft(user, 'mine')

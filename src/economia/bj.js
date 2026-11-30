@@ -1,8 +1,8 @@
 import { card, usage, money } from '../../core/style.js'
-import { pick, parseAmount } from '../../core/utils.js'
+import { pick } from '../../core/utils.js'
+import { CASINO, lossRefund, parseBet } from '../../core/economy.js'
 import { Game, User, takeCoins, addCoins } from '../../core/database.js'
 
-const MIN_BET = 100
 const TTL = 3 * 60_000 // si no juegas en 3 min, pierdes la apuesta
 const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']
 const SUITS = ['♠', '♥', '♦', '♣']
@@ -29,8 +29,8 @@ const RESULTS = {
   blackjack: { intro: '¡BLACKJACK!', outro: 'ERES UNA LEYENDA', mult: g => g.bet + Math.floor(g.bet * 1.5) },
   win: { intro: '¡Ganaste la mano!', outro: 'BUENA JUGADA', mult: g => g.bet * 2 },
   push: { intro: '¡Empate!', outro: 'NADIE GANA, NADIE PIERDE', mult: g => g.bet },
-  lose: { intro: '¡La casa gana!', outro: 'LA PRÓXIMA SERÁ MEJOR', mult: () => 0 },
-  bust: { intro: '¡Te pasaste de 21!', outro: 'LA PRÓXIMA SERÁ MEJOR', mult: () => 0 }
+  lose: { intro: '¡La casa gana!', outro: 'LA PRÓXIMA SERÁ MEJOR', mult: g => lossRefund(g.bet) },
+  bust: { intro: '¡Te pasaste de 21!', outro: 'LA PRÓXIMA SERÁ MEJOR', mult: g => lossRefund(g.bet) }
 }
 
 async function settle(sender, game, kind) {
@@ -43,7 +43,7 @@ async function settle(sender, game, kind) {
   const money_ =
     profit > 0 ? ['Ganaste', money(profit, '+'), '🪙'] :
     profit === 0 ? ['Devuelto', money(game.bet), '🪙'] :
-    ['Perdiste', money(game.bet, '-'), '😿']
+    ['Perdiste', money(-profit, '-'), '😿']
 
   return card({
     title: 'BLACKJACK',
@@ -53,6 +53,7 @@ async function settle(sender, game, kind) {
       ['Tu mano', `${show(game.player)} (${total(game.player)})`, '🫵'],
       ['Dealer', `${show(game.dealer)} (${total(game.dealer)})`, '🎩'],
       money_,
+      ...(payout > 0 && profit < 0 ? [['Te quedó', money(payout), '🛟']] : []),
       ['Balance', money(final.coins), '🪙']
     ],
     outro: r.outro
@@ -83,7 +84,7 @@ async function stand(sender, game) {
 
 export default {
   name: 'bj',
-  aliases: ['blackjack'],
+  aliases: ['blackjack', '21', 'bjack'],
   description: 'Blackjack: apuesta y gana',
   async run({ args, user, sender, reply, usedPrefix: p }) {
     const sub = (args[0] || '').toLowerCase()
@@ -119,9 +120,12 @@ export default {
     // ───── Nueva partida ─────
     if (game) return reply(turnCard(game, p))
 
-    const bet = parseAmount(args[0], user.coins)
-    if (!args[0] || !Number.isFinite(bet) || bet < MIN_BET) {
+    const bet = parseBet(args[0], user.coins)
+    if (!args[0] || !Number.isFinite(bet) || bet < CASINO.MIN_BET) {
       return reply(usage('BJ', `${p}bj <cantidad>`, `${p}bj 5000`))
+    }
+    if (bet > CASINO.MAX_BET) {
+      return reply(card({ title: 'BLACKJACK', icon: '🃏', intro: `La apuesta máxima es ${money(CASINO.MAX_BET)}`, fields: [['Tu apuesta', money(bet), '🪙']] }))
     }
     if (!(await takeCoins(sender, bet))) {
       return reply(card({ title: 'BLACKJACK', icon: '🃏', intro: 'No te alcanza para esa apuesta', fields: [['Balance', money(user.coins), '🪙']] }))

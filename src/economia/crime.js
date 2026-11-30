@@ -4,11 +4,21 @@ import { cooldownLeft, setCooldown, withBuff } from '../../core/economy.js'
 
 const COOLDOWN = 15 * 60_000
 const SUCCESS_RATE = 0.55
-const CRIMES = ['Robaste una tienda', 'Hackeaste un cajero', 'Vendiste mapas falsos', 'Colaste una fiesta VIP']
+const FINE = [500, 2_000] // multa si te atrapan
+
+// Cada crimen paga distinto: [frase, mínimo, máximo]
+const CRIMES = [
+  ['Colaste una fiesta VIP y te llevaste la comida', 1_200, 2_000],
+  ['Vendiste mapas falsos a unos turistas', 1_500, 2_500],
+  ['Robaste una tienda de conveniencia', 1_800, 3_000],
+  ['Hackeaste un cajero', 2_500, 3_800],
+  ['Asaltaste un camión de dulces', 2_800, 4_200],
+  ['Robaste una joyería', 3_200, 4_800]
+]
 
 export default {
   name: 'crime',
-  aliases: ['crimen'],
+  aliases: ['crimen', 'delito', 'robarbanco'],
   description: 'Arriesga todo por Kekecoins',
   async run({ user, reply }) {
     const left = cooldownLeft(user, 'crime')
@@ -17,18 +27,19 @@ export default {
     setCooldown(user, 'crime', COOLDOWN)
 
     if (Math.random() < SUCCESS_RATE) {
-      const { total, buff } = withBuff(user, rand(15_000, 40_000))
+      const [crime, min, max] = pick(CRIMES)
+      const { total, buff } = withBuff(user, rand(min, max))
       user.coins += total
       await user.save()
       const fields = [
-        ['Ganaste', money(total, '+'), '🪙'],
-        ['Crimen', pick(CRIMES), '😼']
+        ['Crimen', crime, '😼'],
+        ['Ganaste', money(total, '+'), '🪙']
       ]
       if (buff) fields.push(['Bufo', `+${Math.round(buff * 100)}%`, '🧥'])
       return reply(card({ title: 'CRIME', intro: '¡Saliste impune!', fields, outro: 'QUE NADIE SE ENTERE' }))
     }
 
-    const fine = Math.min(user.coins, rand(5_000, 20_000))
+    const fine = Math.min(user.coins, rand(...FINE))
     user.coins -= fine
     await user.save()
     await reply(

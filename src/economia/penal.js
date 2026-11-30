@@ -1,20 +1,21 @@
 import { usage, gameCard, card, money } from '../../core/style.js'
-import { pick, parseAmount } from '../../core/utils.js'
+import { pick } from '../../core/utils.js'
+import { CASINO, lossRefund, parseBet } from '../../core/economy.js'
 import { takeCoins, addCoins } from '../../core/database.js'
 
-const MIN_BET = 100
 const WIN_CHANCE = 0.45 // al ganar recibes el doble de lo apostado
 const MISSES = ['¡EL PORTERO LO ATAJÓ!', '¡LA PELOTA DIO EN EL PALO!', '¡TIRASTE AFUERA!', '¡SE FUE POR ARRIBA!']
 
 export default {
   name: 'penal',
-  aliases: ['penalty'],
+  aliases: ['penalty', 'penales', 'pk'],
   description: 'Apuesta en el penal ⚽',
   async run({ args, user, sender, reply, usedPrefix }) {
-    const bet = parseAmount(args[0], user.coins)
-    if (!args[0] || !Number.isFinite(bet) || bet < MIN_BET) {
+    const bet = parseBet(args[0], user.coins)
+    if (!args[0] || !Number.isFinite(bet) || bet < CASINO.MIN_BET) {
       return reply(usage('PENAL', `${usedPrefix}penal <cantidad>`, `${usedPrefix}penal 5000`))
     }
+    if (bet > CASINO.MAX_BET) return reply(card({ title: 'PENAL', intro: `La apuesta máxima es ${money(CASINO.MAX_BET)}`, fields: [['Tu apuesta', money(bet), '🪙']] }))
 
     const after = await takeCoins(sender, bet)
     if (!after) {
@@ -22,7 +23,8 @@ export default {
     }
 
     const win = Math.random() < WIN_CHANCE
-    const final = win ? await addCoins(sender, bet * 2) : after
+    const refund = lossRefund(bet)
+    const final = win ? await addCoins(sender, bet * 2) : refund ? await addCoins(sender, refund) : after
 
     await reply(
       gameCard({
@@ -34,7 +36,8 @@ export default {
         result: win ? '¡GOOOOOL!' : pick(MISSES),
         resultEmoji: win ? '🎉⚽' : '😿',
         resultFields: [
-          win ? ['Ganaste', money(bet, '+'), '🪙'] : ['Perdiste', money(bet, '-'), '🪙'],
+          win ? ['Ganaste', money(bet, '+'), '🪙'] : ['Perdiste', money(bet - refund, '-'), '🪙'],
+          ...(win ? [] : [['Te quedó', money(refund), '🛟']]),
           ['Balance', money(final.coins), '🪙']
         ]
       })

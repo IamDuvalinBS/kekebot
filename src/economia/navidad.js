@@ -2,11 +2,11 @@ import { card, money } from '../../core/style.js'
 import { config } from '../../core/config.js'
 import { nowInTz, formatTime } from '../../core/utils.js'
 
-const REWARD = 1_000_000
+const REWARD = 250_000 // antes 1,000,000
 
 export default {
   name: 'navidad',
-  aliases: ['xmas'],
+  aliases: ['xmas', 'regalo', 'navidad25'],
   description: 'Regalo de Navidad (1 vez al año)',
   async run({ user, reply }) {
     const now = nowInTz(config.timezone)
