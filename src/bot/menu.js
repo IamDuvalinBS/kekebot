@@ -2,14 +2,33 @@ import { registry } from '../../core/loader.js'
 import { config } from '../../core/config.js'
 import { t, v, LINE, BOX_TOP, BOX_BOTTOM, SEPARATORS, STARS } from '../../core/style.js'
 import { fmt } from '../../core/utils.js'
+import { enviarMenuConBotones, enviarProducto } from '../../core/producto.js'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// Foto del menú: photo/menu.jpg (reemplázala por otra imagen cuando quieras)
+const RUTA_FOTO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../photo/menu.jpg')
+let fotoMenu
+const leerFoto = () => {
+  if (fotoMenu !== undefined) return fotoMenu
+  try {
+    fotoMenu = fs.existsSync(RUTA_FOTO) ? fs.readFileSync(RUTA_FOTO) : null
+  } catch {
+    fotoMenu = null
+  }
+  return fotoMenu
+}
 
 // Orden y título de cada categoría (nombre de carpeta en /src). Las nuevas se agregan solas.
 const CATEGORIES = {
   bot: 'MENU',
   diversion: 'DIVERSIÓN',
   juegos: 'JUEGOS',
+  casino: 'CASINO',
   economia: 'ECONOMÍA',
   random: 'RANDOM',
+  gacha: 'GACHA',
   musica: 'MUSICA'
 }
 
@@ -17,7 +36,7 @@ export default {
   name: 'menu',
   aliases: ['help', 'ayuda'],
   description: 'Ver este menú',
-  async run({ reply, number, sender, user }) {
+  async run({ sock, from, msg, reply, number, sender, user }) {
     const groups = {}
     for (const p of registry.plugins) {
       if (p.hidden) continue
@@ -70,6 +89,20 @@ export default {
       t('CREADO CON AMOR POR TEAM KEKE')
     )
 
-    await reply(out.join('\n'), { mentions: [sender] })
+    const texto = out.join('\n')
+    const foto = leerFoto()
+    const mentions = [sender]
+
+    // 1) Tarjeta con foto + botones de redes (como el menú de Maxi)
+    if (await enviarMenuConBotones(sock, from, { texto, foto, footer: config.botName, mentions, quoted: msg })) return
+
+    // 2) Tarjeta con foto sin botones (como el kiss)
+    if (foto) {
+      const titulo = `${config.botName.toUpperCase()}\n${config.signature}`
+      if (await enviarProducto(sock, from, { imagen: foto, titulo, descripcion: config.signature, texto, mentions, quoted: msg })) return
+    }
+
+    // 3) Texto simple
+    await reply(texto, { mentions })
   }
 }
