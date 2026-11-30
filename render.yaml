@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: keke-bot
+    runtime: node
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: MONGO_URI
+        sync: false
+      - key: PAIRING_NUMBER
+        sync: false
+      - key: OWNERS
+        sync: false
+      - key: DB_NAME
+        value: kekebot
+      - key: BOT_TZ
+        value: America/Mexico_City
+      - key: PREFIX
+        value: "."
