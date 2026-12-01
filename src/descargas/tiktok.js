@@ -3,6 +3,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import axios from 'axios'
 import { card } from '../../core/style.js'
 
@@ -120,23 +122,54 @@ async function mediaConBtch(link) {
   return { fotos: [], videos: [...new Set(videos)].slice(0, 3), titulo: recortar(r?.title, 120), autor: '', duracion: 0, vistas: 0, likes: 0 }
 }
 
-const MOTORES_ENLACE = [['tikwm', mediaConTikwm], ['APIs', mediaConApis], ['btch', mediaConBtch]]
-let motorBueno = null // el último motor que funcionó se prueba primero (así no se pierde tiempo en los caídos)
+const MOTORES_ENLACE = [['tikwm', mediaConTikwm], ['APIs', mediaConApis], ['btch', mediaConBtch], ['yt-dlp', mediaConYtdlp]]
+let motorBueno = null // el último motor que funcionó se prueba primero
+const motorCaidoHasta = {} // un motor que se cayó (timeout, 403, no instalado) se salta 5 min
 async function obtenerMedia(link) {
   const fallos = []
   const orden = [...MOTORES_ENLACE].sort((x, y) => (y[0] === motorBueno) - (x[0] === motorBueno))
-  for (const [nombre, fn] of orden) {
+  const disponibles = orden.filter(([n]) => (motorCaidoHasta[n] || 0) < Date.now())
+  for (const [nombre, fn] of disponibles.length ? disponibles : orden) {
     try {
       const r = await fn(link)
       motorBueno = nombre
       return r
     } catch (e) {
-      fallos.push(`${nombre}: ${String(e.message).split('\n')[0]}`)
-      console.log(`[tiktok] enlace: ${nombre} falló: ${String(e.message).split('\n')[0]}`)
+      const msg = String(e.message).split('\n')[0]
+      fallos.push(`${nombre}: ${msg}`)
+      console.log(`[tiktok] enlace: ${nombre} falló: ${msg}`)
       if (nombre === motorBueno) motorBueno = null
+      if (!/url parsing|private|not exist|removed|deleted|unavailable/i.test(msg)) motorCaidoHasta[nombre] = Date.now() + 5 * 60 * 1000
     }
   }
   throw new Error(fallos.join(' | '))
+}
+
+// ───────────── Compatibilidad con WhatsApp (ffmpeg) ─────────────
+// WhatsApp muestra "problema con el archivo de video" si el video no es H.264/AAC o no está optimizado.
+// Necesita ffmpeg (Termux: pkg install ffmpeg). Sin ffmpeg, manda el archivo tal cual.
+const execFileAsync = promisify(execFile)
+async function compatibleWhatsApp(ruta) {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', ruta], { timeout: 30000, maxBuffer: 5 * 1024 * 1024 })
+    const pistas = JSON.parse(stdout).streams || []
+    const v = pistas.find(x => x.codec_type === 'video')
+    const a = pistas.find(x => x.codec_type === 'audio')
+    if (!v) throw new Error('el archivo no tiene video')
+    const bien = v.codec_name === 'h264' && v.pix_fmt === 'yuv420p' && (!a || a.codec_name === 'aac') &&
+      ['Baseline', 'Constrained Baseline', 'Main', 'High'].includes(v.profile || 'Main')
+    const salida = ruta.replace(/\.\w+$/, '') + '-wa.mp4'
+    const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', ruta,
+      ...(bien ? ['-c', 'copy'] : ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '24', '-profile:v', 'main', '-level', '4.0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k']),
+      '-movflags', '+faststart', salida]
+    await execFileAsync('ffmpeg', args, { timeout: 240000, killSignal: 'SIGKILL', maxBuffer: 5 * 1024 * 1024 })
+    if (fs.statSync(salida).size < 2048) throw new Error('ffmpeg dejó un archivo vacío')
+    borrar(ruta)
+    return salida
+  } catch (e) {
+    console.log(`[ffmpeg] no pude arreglar el video (${e.code === 'ENOENT' ? 'ffmpeg/ffprobe no instalado' : String(e.message).split('\n')[0]}); lo mando tal cual`)
+    return ruta
+  }
 }
 
 // ───────────── Descarga a disco (con el Referer que pide el CDN de TikTok) ─────────────
@@ -157,7 +190,11 @@ async function bajarVideo(urls) {
         out.on('error', fail)
       })
       if (fs.statSync(ruta).size < 10 * 1024) throw new Error('archivo vacío')
-      return ruta
+      const cab = Buffer.alloc(12)
+      const fd = fs.openSync(ruta, 'r'); fs.readSync(fd, cab, 0, 12, 0); fs.closeSync(fd)
+      const esVideo = cab.toString('latin1', 4, 8) === 'ftyp' || (cab[0] === 0x1a && cab[1] === 0x45 && cab[2] === 0xdf && cab[3] === 0xa3)
+      if (!esVideo) throw new Error('lo descargado no es un video')
+      return await compatibleWhatsApp(ruta)
     } catch (e) {
       ultimo = e
       borrar(ruta)
@@ -290,27 +327,46 @@ const APIS_TIKTOK = (process.env.TIKTOK_APIS || 'https://api.delirius.store/down
   .split(',').map(x => x.trim()).filter(Boolean)
 async function mediaConApis(link) {
   const fallos = []
+  const IGNORAR = /cover|thumb|avatar|music|audio|image|photo|origin_cover|dynamic/i
   for (const plantilla of APIS_TIKTOK) {
     const host = plantilla.replace(/^https?:\/\//, '').split('/')[0]
     try {
-      const { data } = await axios.get(plantilla.replace('{url}', encodeURIComponent(link)), { timeout: 25000, headers: { 'User-Agent': UA } })
+      const { data } = await axios.get(plantilla.replace('{url}', encodeURIComponent(link)), { timeout: 20000, headers: { 'User-Agent': UA } })
       const info = data?.data || data?.result || data
-      const { directos } = juntarResultados(info)
-      let videos = directos.flatMap(d => d.urls)
-      if (!videos.length) { // JSON de otra forma: cualquier enlace que parezca video
-        const todos = []
-        const recorrer = x => { if (esUrl(x)) todos.push(x); else if (Array.isArray(x)) x.forEach(recorrer); else if (x && typeof x === 'object') Object.values(x).forEach(recorrer) }
-        recorrer(info)
-        videos = todos.filter(u => !EXT_NO_VIDEO.test(u) && /mp4|video|play|download/i.test(u))
+      // cualquier enlace que no sea imagen/audio (los de claves "de video" primero); bajarVideo comprueba cuál es un video de verdad
+      const candidatos = []
+      const recorrer = (x, clave = '') => {
+        if (esUrl(x)) { if (!IGNORAR.test(clave) && !EXT_NO_VIDEO.test(x)) candidatos.push([x, /nowm|no_?watermark|play|hd|video|download|url/i.test(clave) ? 0 : 1]) }
+        else if (Array.isArray(x)) x.forEach(y => recorrer(y, clave))
+        else if (x && typeof x === 'object') Object.entries(x).forEach(([k, y]) => recorrer(y, k))
       }
-      videos = [...new Set(videos)].slice(0, 3)
-      if (!videos.length) throw new Error('sin video en la respuesta')
+      recorrer(info)
+      const videos = [...new Set(candidatos.sort((p, q) => p[1] - q[1]).map(c => c[0]))].slice(0, 5)
+      if (!videos.length) {
+        console.log(`[tiktok] ${host}: sin enlaces · muestra: ${JSON.stringify(data).slice(0, 400)}`)
+        throw new Error('sin video en la respuesta')
+      }
       return { fotos: [], videos, titulo: recortar(info?.title || info?.desc, 120), autor: '', duracion: 0, vistas: 0, likes: 0 }
     } catch (e) {
       fallos.push(`${host}: ${e.response?.status ? `HTTP ${e.response.status}` : String(e.message).split('\n')[0].slice(0, 60)}`)
     }
   }
   throw new Error(fallos.join(' · '))
+}
+
+// yt-dlp (si está instalado: pip install -U yt-dlp). Baja directo de TikTok, sin APIs de terceros.
+async function mediaConYtdlp(link) {
+  const base = `keke-ttyt-${Date.now()}`
+  try {
+    await execFileAsync('yt-dlp', ['--quiet', '--no-warnings', '--no-playlist', '--socket-timeout', '20', '-f', 'b[vcodec^=h264]/b', '-o', path.join(os.tmpdir(), `${base}.%(ext)s`), link],
+      { timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 })
+  } catch (e) {
+    throw new Error(e.code === 'ENOENT' ? 'yt-dlp no instalado' : `yt-dlp: ${String(e.stderr || e.message).trim().split('\n').pop().slice(0, 100)}`)
+  }
+  const archivo = fs.readdirSync(os.tmpdir()).find(n => n.startsWith(base))
+  if (!archivo) throw new Error('yt-dlp no generó archivo')
+  const ruta = await compatibleWhatsApp(path.join(os.tmpdir(), archivo))
+  return { fotos: [], videos: [], ruta, titulo: '', autor: '', duracion: 0, vistas: 0, likes: 0 }
 }
 
 const aVideo = (v, base) => ({
@@ -368,7 +424,9 @@ async function bajarVarios(videos, cantidad) {
     let urls = v.urls
     if (!urls?.length && v.link) {
       await sleep(k * 1100) // escalonado: tikwm solo permite 1 petición por segundo
-      urls = (await obtenerMedia(v.link)).videos
+      const m = await obtenerMedia(v.link)
+      if (m.ruta) return m.ruta // yt-dlp ya dejó el archivo
+      urls = m.videos
     }
     return bajarVideo(urls)
   }
@@ -504,7 +562,7 @@ export default {
         return
       }
 
-      ruta = await bajarVideo(media.videos)
+      ruta = media.ruta || await bajarVideo(media.videos)
       const pesoMB = fs.statSync(ruta).size / (1024 * 1024)
       if (pesoMB > MAX_VIDEO_MB) {
         await sock.sendMessage(from, { document: { url: ruta }, mimetype: 'video/mp4', fileName: 'tiktok.mp4', caption }, opciones)

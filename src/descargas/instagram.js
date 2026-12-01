@@ -155,6 +155,33 @@ async function obtenerEnlaces(textoLink) {
   throw new Error(`Instagram no respondió (post privado, borrado o servicio caído). ${fallos.join(' | ')}`)
 }
 
+// ───────────── Compatibilidad con WhatsApp (ffmpeg) ─────────────
+// WhatsApp muestra "problema con el archivo de video" si el video no es H.264/AAC o no está optimizado.
+// Necesita ffmpeg (Termux: pkg install ffmpeg). Sin ffmpeg, manda el archivo tal cual.
+const execFileAsync = promisify(execFile)
+async function compatibleWhatsApp(ruta) {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', ruta], { timeout: 30000, maxBuffer: 5 * 1024 * 1024 })
+    const pistas = JSON.parse(stdout).streams || []
+    const v = pistas.find(x => x.codec_type === 'video')
+    const a = pistas.find(x => x.codec_type === 'audio')
+    if (!v) throw new Error('el archivo no tiene video')
+    const bien = v.codec_name === 'h264' && v.pix_fmt === 'yuv420p' && (!a || a.codec_name === 'aac') &&
+      ['Baseline', 'Constrained Baseline', 'Main', 'High'].includes(v.profile || 'Main')
+    const salida = ruta.replace(/\.\w+$/, '') + '-wa.mp4'
+    const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', ruta,
+      ...(bien ? ['-c', 'copy'] : ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '24', '-profile:v', 'main', '-level', '4.0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k']),
+      '-movflags', '+faststart', salida]
+    await execFileAsync('ffmpeg', args, { timeout: 240000, killSignal: 'SIGKILL', maxBuffer: 5 * 1024 * 1024 })
+    if (fs.statSync(salida).size < 2048) throw new Error('ffmpeg dejó un archivo vacío')
+    borrar(ruta)
+    return salida
+  } catch (e) {
+    console.log(`[ffmpeg] no pude arreglar el video (${e.code === 'ENOENT' ? 'ffmpeg/ffprobe no instalado' : String(e.message).split('\n')[0]}); lo mando tal cual`)
+    return ruta
+  }
+}
+
 // Baja a disco y detecta si es foto o video por el tipo de contenido
 async function bajar(url) {
   const res = await axios.get(url, {
@@ -226,7 +253,7 @@ export default {
       for (const r of res) {
         if (r.status !== 'fulfilled') continue
         if (r.value.tipo === 'video' && fs.statSync(r.value.ruta).size / (1024 * 1024) > MAX_VIDEO_MB) { borrar(r.value.ruta); continue }
-        archivos.push(r.value)
+        archivos.push(r.value.tipo === 'video' ? { ...r.value, ruta: await compatibleWhatsApp(r.value.ruta) } : r.value)
       }
       if (!archivos.length) throw new Error('No pude bajar los archivos de ese post.')
 
