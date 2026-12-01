@@ -121,7 +121,7 @@ async function mediaConBtch(link) {
 
 async function obtenerMedia(link) {
   const fallos = []
-  for (const [nombre, fn] of [['tikwm', mediaConTikwm], ['btch', mediaConBtch]]) {
+  for (const [nombre, fn] of [['tikwm', mediaConTikwm], ['btch', mediaConBtch], ['APIs', mediaConApis]]) {
     try {
       return await fn(link)
     } catch (e) {
@@ -189,33 +189,84 @@ async function pedirListaTikwm(ruta, params) {
   throw ultimo || new Error('tikwm no respondió')
 }
 
-// Respaldo: APIs públicas de búsqueda con respuesta variable → se busca cualquier video dentro del JSON
-const CLAVES_VIDEO = ['play', 'hdplay', 'video', 'video_url', 'nowm', 'no_watermark', 'play_url', 'download']
-function* objetosConVideo(n) {
-  if (!n || typeof n !== 'object') return
-  if (!Array.isArray(n) && CLAVES_VIDEO.some(k => typeof n[k] === 'string' && /^https?:\/\//.test(n[k]))) { yield n; return }
-  for (const v of Array.isArray(n) ? n : Object.values(n)) yield* objetosConVideo(v)
-}
-async function buscarConApis(consulta) {
-  const APIS = [
-    q => `https://api.siputzx.my.id/api/s/tiktok?query=${encodeURIComponent(q)}`,
-    q => `https://api.ryzumi.vip/api/search/tiktok?query=${encodeURIComponent(q)}`
-  ]
-  let ultimo = new Error('ninguna API de respaldo respondió')
-  for (const armar of APIS) {
-    try {
-      const { data } = await axios.get(armar(consulta), { timeout: 25000, headers: { 'User-Agent': UA } })
-      const videos = [...objetosConVideo(data)].map(v => ({
-        urls: [...new Set(CLAVES_VIDEO.map(k => v[k]).filter(u => typeof u === 'string' && /^https?:\/\//.test(u)))],
-        titulo: recortar(v.title || v.desc || v.description, 80),
-        autor: String(v.author?.unique_id || v.author?.username || v.author?.nickname || v.author || '').trim().slice(0, 30),
-        duracion: Number(v.duration) || 0,
-        vistas: v.play_count, likes: v.digg_count
-      })).filter(v => v.urls.length)
-      if (videos.length) return videos
-    } catch (e) { ultimo = e }
+// Respaldo: las APIs que usa MaxiProyec (FAA y Delirius). Su JSON varía, así que se busca de todo:
+// videos con enlace directo y también enlaces de tiktok.com/@usuario/video/id (que luego se resuelven uno a uno).
+const CLAVES_VIDEO = ['nowm', 'no_watermark', 'play', 'hdplay', 'video', 'video_url', 'play_url', 'download']
+const esUrl = u => typeof u === 'string' && /^https?:\/\//i.test(u)
+const EXT_NO_VIDEO = /\.(jpe?g|png|webp|heic|mp3|m4a)(\?|$)/i
+
+function juntarResultados(n, directos = [], enlaces = new Set(), prof = 0) {
+  if (n == null || prof > 8) return { directos, enlaces }
+  if (typeof n === 'string') {
+    for (const m of n.matchAll(/tiktok\.com\/(@[\w.\-]+)\/video\/(\d+)/gi)) enlaces.add(`https://www.tiktok.com/${m[1]}/video/${m[2]}`)
+  } else if (Array.isArray(n)) {
+    n.forEach(x => juntarResultados(x, directos, enlaces, prof + 1))
+  } else if (typeof n === 'object') {
+    const urls = [...new Set(CLAVES_VIDEO.map(k => n[k]).filter(u => esUrl(u) && !EXT_NO_VIDEO.test(u)))]
+    const autor = typeof n.author === 'string' ? n.author : n.author?.unique_id || n.author?.username || n.author?.uniqueId
+    const usuario = String(autor || n.unique_id || n.username || '').replace(/^@/, '')
+    const id = n.video_id || n.aweme_id || n.id
+    if (urls.length) {
+      directos.push({
+        urls, titulo: recortar(n.title || n.desc || n.description, 80), autor: usuario.slice(0, 30),
+        duracion: Number(n.duration) || 0, vistas: n.play_count, likes: n.digg_count
+      })
+    } else if (usuario && /^[\w.\-]+$/.test(usuario) && /^\d{8,}$/.test(String(id))) {
+      enlaces.add(`https://www.tiktok.com/@${usuario}/video/${id}`)
+    }
+    for (const v of Object.values(n)) juntarResultados(v, directos, enlaces, prof + 1)
   }
-  throw ultimo
+  return { directos, enlaces }
+}
+
+async function buscarConApis(consulta) {
+  const pedidos = [
+    ['FAA', () => axios.get('https://api-faa.my.id/faa/tiktok-search', { params: { q: consulta }, timeout: 20000, headers: { 'User-Agent': UA } })],
+    ['Delirius', () => axios.get('https://api.delirius.online/search/tiktoksearch', { params: { query: consulta }, timeout: 20000, headers: { 'User-Agent': UA } })]
+  ]
+  const resultados = await Promise.allSettled(pedidos.map(([, f]) => f()))
+  const directos = []
+  const enlaces = new Set()
+  const motivos = []
+  resultados.forEach((r, i) => {
+    const nombre = pedidos[i][0]
+    if (r.status === 'rejected') return motivos.push(`${nombre}: ${r.reason?.response?.status ? `HTTP ${r.reason.response.status}` : r.reason?.message}`)
+    const j = juntarResultados(r.value?.data)
+    if (!j.directos.length && !j.enlaces.size) motivos.push(`${nombre}: sin resultados`)
+    directos.push(...j.directos)
+    j.enlaces.forEach(e => enlaces.add(e))
+  })
+  const lista = [...directos, ...[...enlaces].map(link => ({ link, autor: link.match(/@([\w.\-]+)/)?.[1] || '' }))]
+  if (!lista.length) throw new Error(motivos.join(' · ') || 'las APIs no devolvieron videos')
+  return lista
+}
+
+// Motor de enlace con las APIs de MaxiProyec (Delirius y FAA). Se pueden cambiar con TIKTOK_APIS (plantillas con {url}, separadas por coma).
+const APIS_TIKTOK = (process.env.TIKTOK_APIS || 'https://api.delirius.store/download/tiktok?url={url},https://api-faa.my.id/faa/tiktok?url={url}')
+  .split(',').map(x => x.trim()).filter(Boolean)
+async function mediaConApis(link) {
+  const fallos = []
+  for (const plantilla of APIS_TIKTOK) {
+    const host = plantilla.replace(/^https?:\/\//, '').split('/')[0]
+    try {
+      const { data } = await axios.get(plantilla.replace('{url}', encodeURIComponent(link)), { timeout: 25000, headers: { 'User-Agent': UA } })
+      const info = data?.data || data?.result || data
+      const { directos } = juntarResultados(info)
+      let videos = directos.flatMap(d => d.urls)
+      if (!videos.length) { // JSON de otra forma: cualquier enlace que parezca video
+        const todos = []
+        const recorrer = x => { if (esUrl(x)) todos.push(x); else if (Array.isArray(x)) x.forEach(recorrer); else if (x && typeof x === 'object') Object.values(x).forEach(recorrer) }
+        recorrer(info)
+        videos = todos.filter(u => !EXT_NO_VIDEO.test(u) && /mp4|video|play|download/i.test(u))
+      }
+      videos = [...new Set(videos)].slice(0, 3)
+      if (!videos.length) throw new Error('sin video en la respuesta')
+      return { fotos: [], videos, titulo: recortar(info?.title || info?.desc, 120), autor: '', duracion: 0, vistas: 0, likes: 0 }
+    } catch (e) {
+      fallos.push(`${host}: ${e.response?.status ? `HTTP ${e.response.status}` : String(e.message).split('\n')[0].slice(0, 60)}`)
+    }
+  }
+  throw new Error(fallos.join(' · '))
 }
 
 const aVideo = (v, base) => ({
@@ -258,15 +309,26 @@ async function buscarVideos(consulta, cantidad) {
   return videos
 }
 
-// Baja hasta `cantidad` videos (de a lotes de 3 en paralelo), saltando los que fallen o pesen mucho.
+// Baja hasta `cantidad` videos saltando los que fallen o pesen mucho. Los que ya traen enlace directo se bajan de a 3;
+// los que solo traen el enlace de TikTok se resuelven uno por uno (tikwm permite 1 petición por segundo).
 async function bajarVarios(videos, cantidad) {
   const listos = []
   let i = 0
+  const bajarUno = async v => {
+    let urls = v.urls
+    if (!urls?.length && v.link) {
+      await sleep(1200)
+      urls = (await obtenerMedia(v.link)).videos
+    }
+    return bajarVideo(urls)
+  }
   try {
     while (listos.length < cantidad && i < videos.length) {
-      const lote = videos.slice(i, i + Math.min(3, cantidad - listos.length))
-      i += lote.length
-      const res = await Promise.allSettled(lote.map(v => bajarVideo(v.urls)))
+      const directo = !!videos[i].urls?.length
+      const hastaN = directo ? Math.min(3, cantidad - listos.length) : 1
+      const lote = []
+      while (lote.length < hastaN && i < videos.length && !!videos[i].urls?.length === directo) lote.push(videos[i++])
+      const res = await Promise.allSettled(lote.map(bajarUno))
       res.forEach((r, k) => {
         if (r.status !== 'fulfilled') return
         if (fs.statSync(r.value).size / (1024 * 1024) > MAX_ALBUM_MB) return borrar(r.value)

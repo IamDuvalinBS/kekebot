@@ -26,6 +26,53 @@ function recolectar(v, clave = '', salida = []) {
   return salida
 }
 
+// ───────────── Motores de MaxiProyec ─────────────
+// ASTA: API con clave. Defínela en Render como variable de entorno ASTA_API_KEY (no se guarda en el código).
+const ASTA_URL = process.env.ASTA_API_URL || 'https://astabot.hidenplay.net/api/v1/dl/instagram'
+async function conAsta(link) {
+  const key = process.env.ASTA_API_KEY
+  if (!key) throw new Error('falta la variable ASTA_API_KEY')
+  const res = await axios.get(ASTA_URL, { params: { url: link, key }, responseType: 'stream', timeout: 20000, validateStatus: () => true })
+  const mime = String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
+  const corte = setTimeout(() => res.data.destroy(new Error('la API tardó demasiado')), 180000)
+  try {
+    // A) responde con el archivo directo → se guarda en disco
+    if (res.status === 200 && (mime.startsWith('video/') || mime.startsWith('image/'))) {
+      const esVideo = mime.startsWith('video/')
+      const ruta = path.join(os.tmpdir(), `keke-asta-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${esVideo ? 'mp4' : 'jpg'}`)
+      try {
+        await new Promise((ok, fail) => {
+          const out = fs.createWriteStream(ruta)
+          res.data.on('error', fail)
+          out.on('error', fail)
+          out.on('finish', ok)
+          res.data.pipe(out)
+        })
+      } catch (e) { borrar(ruta); throw e }
+      return [{ ruta, tipo: esVideo ? 'video' : 'image' }]
+    }
+    // B) responde un JSON con enlaces
+    let texto = ''
+    for await (const trozo of res.data) { texto += trozo; if (texto.length > 1024 * 1024) break }
+    let datos = null
+    try { datos = JSON.parse(texto) } catch {}
+    if (res.status !== 200 || datos?.status === false || datos?.success === false || datos?.error) {
+      throw new Error(datos?.message || datos?.error || datos?.msg || `HTTP ${res.status}`)
+    }
+    const urls = recolectar(datos?.result ?? datos?.data ?? datos)
+    if (!urls.length) throw new Error('no encontró contenido')
+    return urls
+  } finally { clearTimeout(corte) }
+}
+
+async function conFerdev(link) {
+  const { data } = await axios.get('https://api.ferdev.my.id/downloader/igdl', { params: { link }, timeout: 15000, headers: { 'User-Agent': UA } })
+  const items = data?.data || data?.result || []
+  const urls = (Array.isArray(items) ? items : []).map(i => (typeof i === 'string' ? i : i?.url)).filter(u => /^https?:\/\//i.test(u || ''))
+  if (!urls.length) throw new Error('sin medios')
+  return urls
+}
+
 async function conBtch(link) {
   const mod = await import('btch-downloader')
   const igdl = mod.igdl || mod.default?.igdl
@@ -67,28 +114,12 @@ async function conEmbed(link) {
   return fotos
 }
 
-const APIS = [
-  l => `https://api.siputzx.my.id/api/d/igdl?url=${encodeURIComponent(l)}`,
-  l => `https://api.ryzumi.vip/api/downloader/igdl?url=${encodeURIComponent(l)}`
-]
-async function conApis(link) {
-  let ultimo = new Error('ninguna API respondió')
-  for (const armar of APIS) {
-    try {
-      const { data } = await axios.get(armar(link), { timeout: 30000, headers: { 'User-Agent': UA } })
-      const urls = recolectar(data?.data ?? data?.result ?? data)
-      if (urls.length) return urls
-    } catch (e) { ultimo = e }
-  }
-  throw ultimo
-}
-
 async function obtenerEnlaces(textoLink) {
   const link = textoLink.split('?')[0] // fuera ?fqnt=..., ?igsh=... (estorban a los servicios)
   const fallos = []
-  for (const [nombre, fn] of [['btch', conBtch], ['graphql', conGraphql], ['embed', conEmbed], ['api', conApis]]) {
+  for (const [nombre, fn] of [['ASTA', conAsta], ['ferdev', conFerdev], ['btch', conBtch], ['graphql', conGraphql], ['embed', conEmbed]]) {
     try {
-      const urls = [...new Set(await fn(link))]
+      const urls = [...new Set(await fn(link))] // pueden ser enlaces (texto) o archivos ya bajados ({ ruta, tipo })
       if (urls.length) return urls.slice(0, MAX_ITEMS)
       fallos.push(`${nombre}: sin medios`)
     } catch (e) {
@@ -165,7 +196,7 @@ export default {
     const archivos = []
     try {
       const urls = await obtenerEnlaces(link)
-      const res = await Promise.allSettled(urls.map(bajar))
+      const res = await Promise.allSettled(urls.map(u => (typeof u === 'string' ? bajar(u) : u)))
       for (const r of res) {
         if (r.status !== 'fulfilled') continue
         if (r.value.tipo === 'video' && fs.statSync(r.value.ruta).size / (1024 * 1024) > MAX_VIDEO_MB) { borrar(r.value.ruta); continue }
