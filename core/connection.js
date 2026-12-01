@@ -15,6 +15,7 @@ import { dropGroup, norm } from './utils.js'
 import { getChat } from './database.js'
 
 let pairingNumber = config.pairingNumber // se pregunta una sola vez
+let fails405 = 0 // 405 seguidos
 
 async function askNumber() {
   if (pairingNumber) return pairingNumber
@@ -28,12 +29,17 @@ async function askNumber() {
 export async function connect() {
   const { state, saveCreds } = await useMongoAuthState()
 
+  // WA_FETCH_VERSION=false -> usa la versión interna de la librería (útil si WhatsApp responde 405)
   let version
-  try {
-    ;({ version } = await fetchLatestBaileysVersion())
-    logger.info(`Versión de WhatsApp Web: ${version.join('.')}`)
-  } catch (err) {
-    logger.warn(`No pude obtener la última versión (${err.message}), uso la de la librería`)
+  if (process.env.WA_FETCH_VERSION !== 'false') {
+    try {
+      ;({ version } = await fetchLatestBaileysVersion())
+      logger.info(`Versión de WhatsApp Web: ${version.join('.')}`)
+    } catch (err) {
+      logger.warn(`No pude obtener la última versión (${err.message}), uso la de la librería`)
+    }
+  } else {
+    logger.info('Usando la versión interna de la librería')
   }
 
   const silent = pino({ level: 'silent' })
@@ -81,6 +87,7 @@ export async function connect() {
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
     if (connection === 'open') {
+      fails405 = 0
       logger.info('Conectado a WhatsApp')
     }
     if (connection === 'close') {
@@ -94,7 +101,14 @@ export async function connect() {
       }
 
       logger.warn(`Conexión cerrada (${code}). Reconectando...`)
-      if (code === 405) logger.warn('405: WhatsApp rechazó la conexión. Si se repite, actualiza la librería (npm install) o espera unos minutos.')
+      if (code === 405) {
+        fails405++
+        if (fails405 >= 4) {
+          logger.error('WhatsApp rechaza la conexión (405) una y otra vez. Me detengo para no empeorarlo.')
+          logger.error('Prueba: 1) WA_FETCH_VERSION=false npm start  2) npm install  3) otra red o espera 30 min')
+          process.exit(1)
+        }
+      }
 
       await pendingSave
       try { sock.ev.removeAllListeners() } catch {}
