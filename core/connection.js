@@ -29,6 +29,16 @@ async function askNumber() {
 export async function connect() {
   const { state, saveCreds } = await useMongoAuthState()
 
+  // Pide el número antes de abrir el socket (si no, WhatsApp cierra la conexión mientras escribes)
+  let number = ''
+  if (!state.creds.registered) {
+    number = await askNumber()
+    if (!number) {
+      logger.error('Define PAIRING_NUMBER en core/config.js o en las variables de entorno')
+      process.exit(1)
+    }
+  }
+
   // WA_FETCH_VERSION=false -> usa la versión interna de la librería (útil si WhatsApp responde 405)
   let version
   if (process.env.WA_FETCH_VERSION !== 'false') {
@@ -59,11 +69,6 @@ export async function connect() {
   // Se pide el número UNA vez. El código se solicita con el evento qr o, si no llega, a los 3 s.
   let closed = false
   if (!sock.authState.creds.registered) {
-    const number = await askNumber()
-    if (!number) {
-      logger.error('Define PAIRING_NUMBER en core/config.js o en las variables de entorno')
-      process.exit(1)
-    }
     let codeRequested = false
     const requestCode = async () => {
       if (codeRequested || closed) return
