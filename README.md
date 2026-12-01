@@ -98,3 +98,14 @@ En `core/config.js` → `PREFIXES` (por defecto `. ! # / $`).
 ## Menú con foto y botones
 - Foto: `photo/menu.jpg`. Botones: `LINKS` en `core/config.js`.
 - Baileys se importa solo desde `core/baileys.js`.
+
+## Descargas (`src/descargas/`)
+Cada archivo trae sus imports, sus funciones y su comando (nada de motores aparte).
+| Comando | Variantes | Qué hace |
+|---|---|---|
+| `.play <nombre/enlace>` | mp3, mp3doc | Audio de YouTube. `.mp3doc` lo manda como documento |
+| `.video <nombre/enlace>` | mp4, mp4doc | Video de YouTube (máx. 30 min). `.mp4doc` lo manda como documento |
+| `.tiktok <enlace>` | tt | Video o fotos de TikTok sin marca de agua |
+
+Motores de YouTube: Vreden → yt-dlp (opcional, si lo instalas) → youtubei.js. TikTok: tikwm → btch-downloader.
+Tras agregar estos comandos corre `npm install` (nuevas dependencias: axios, youtubei.js, @vreden/youtube_scraper, btch-downloader).

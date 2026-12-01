@@ -12,8 +12,12 @@
   },
   "dependencies": {
     "@fer2809fl/baileys": "github:Fer2809fl/baileys#main",
+    "@vreden/youtube_scraper": "^1.2.9",
+    "axios": "^1.7.0",
+    "btch-downloader": "^1.0.0",
     "dotenv": "^16.4.5",
     "mongoose": "^8.5.0",
-    "pino": "^9.0.0"
+    "pino": "^9.0.0",
+    "youtubei.js": "^18.1.0"
   }
 }
