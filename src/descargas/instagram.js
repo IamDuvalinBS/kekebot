@@ -3,6 +3,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import axios from 'axios'
 import { card } from '../../core/style.js'
 
@@ -27,11 +29,10 @@ function recolectar(v, clave = '', salida = []) {
 }
 
 // ───────────── Motores de MaxiProyec ─────────────
-// ASTA: API con clave. Defínela en Render como variable de entorno ASTA_API_KEY (no se guarda en el código).
+// ASTA: API con clave (la de MaxiProyec). Se puede cambiar con la variable ASTA_API_KEY en el .env.
 const ASTA_URL = process.env.ASTA_API_URL || 'https://astabot.hidenplay.net/api/v1/dl/instagram'
 async function conAsta(link) {
-  const key = process.env.ASTA_API_KEY
-  if (!key) throw new Error('falta la variable ASTA_API_KEY')
+  const key = process.env.ASTA_API_KEY || 'ASTA-7C5O6EF95JIHVZTWNZ55'
   const res = await axios.get(ASTA_URL, { params: { url: link, key }, responseType: 'stream', timeout: 20000, validateStatus: () => true })
   const mime = String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
   const corte = setTimeout(() => res.data.destroy(new Error('la API tardó demasiado')), 180000)
@@ -71,6 +72,31 @@ async function conFerdev(link) {
   const urls = (Array.isArray(items) ? items : []).map(i => (typeof i === 'string' ? i : i?.url)).filter(u => /^https?:\/\//i.test(u || ''))
   if (!urls.length) throw new Error('sin medios')
   return urls
+}
+
+
+// yt-dlp (si está instalado: pip install -U "yt-dlp[default,curl-cffi]"). Con YTDLP_COOKIES=/ruta/cookies.txt entra a lo que pide sesión.
+async function conYtdlp(link) {
+  const base = `keke-igyt-${Date.now()}`
+  const args = ['--quiet', '--no-warnings', '--yes-playlist', '-I', `1:${MAX_ITEMS}`, '--socket-timeout', '30',
+    '-S', 'res:720,vcodec:h264', '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '-o', path.join(os.tmpdir(), `${base}_%(autonumber)02d.%(ext)s`)]
+  if (process.env.YTDLP_COOKIES && fs.existsSync(process.env.YTDLP_COOKIES)) args.push('--cookies', process.env.YTDLP_COOKIES)
+  args.push(link)
+  try {
+    await promisify(execFile)('yt-dlp', args, { timeout: 240000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 })
+  } catch (e) {
+    throw new Error(e.code === 'ENOENT' ? 'yt-dlp no instalado' : `yt-dlp: ${String(e.stderr || e.message).trim().split('\n').pop().slice(0, 120)}`)
+  }
+  const archivos = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith(base)).sort().map(n => {
+    const ruta = path.join(os.tmpdir(), n)
+    const ext = n.split('.').pop().toLowerCase()
+    if (['mp4', 'mkv', 'webm', 'mov', 'm4v'].includes(ext)) return { ruta, tipo: 'video' }
+    if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) return { ruta, tipo: 'image' }
+    borrar(ruta)
+    return null
+  }).filter(Boolean)
+  if (!archivos.length) throw new Error('yt-dlp no generó archivos')
+  return archivos
 }
 
 async function conBtch(link) {
@@ -117,7 +143,7 @@ async function conEmbed(link) {
 async function obtenerEnlaces(textoLink) {
   const link = textoLink.split('?')[0] // fuera ?fqnt=..., ?igsh=... (estorban a los servicios)
   const fallos = []
-  for (const [nombre, fn] of [['ASTA', conAsta], ['ferdev', conFerdev], ['btch', conBtch], ['graphql', conGraphql], ['embed', conEmbed]]) {
+  for (const [nombre, fn] of [['ASTA', conAsta], ['yt-dlp', conYtdlp], ['btch', conBtch], ['graphql', conGraphql], ['embed', conEmbed], ['ferdev', conFerdev]]) {
     try {
       const urls = [...new Set(await fn(link))] // pueden ser enlaces (texto) o archivos ya bajados ({ ruta, tipo })
       if (urls.length) return urls.slice(0, MAX_ITEMS)

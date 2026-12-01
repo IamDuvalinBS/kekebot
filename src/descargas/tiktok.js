@@ -62,9 +62,9 @@ async function pedirTikwm(link, metodo, base) {
   for (let intento = 0; intento < 3; intento++) {
     const { data } = metodo === 'POST'
       ? await axios.post(`${base}/api/`, new URLSearchParams({ url: link, hd: '1' }).toString(), {
-          headers: { ...cabeceras, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, timeout: 25000
+          headers: { ...cabeceras, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, timeout: 12000
         })
-      : await axios.get(`${base}/api/`, { params: { url: link, hd: 1 }, headers: cabeceras, timeout: 25000 })
+      : await axios.get(`${base}/api/`, { params: { url: link, hd: 1 }, headers: cabeceras, timeout: 12000 })
 
     if (data?.code === 0 && data.data) return { d: data.data, base }
     if (/limit/i.test(String(data?.msg))) { await sleep(1400); continue } // 1 petición por segundo
@@ -93,6 +93,7 @@ async function mediaConTikwm(link) {
         }
       } catch (e) {
         ultimo = e
+        if (/url parsing|private|not exist|removed|deleted|unavailable/i.test(String(e.message))) throw e // culpa del enlace, no del servicio
         console.log(`[tiktok] tikwm ${metodo} ${base.replace('https://', '')} falló: ${String(e.response?.status ? `HTTP ${e.response.status}` : e.message).split('\n')[0]}`)
       }
     }
@@ -119,13 +120,20 @@ async function mediaConBtch(link) {
   return { fotos: [], videos: [...new Set(videos)].slice(0, 3), titulo: recortar(r?.title, 120), autor: '', duracion: 0, vistas: 0, likes: 0 }
 }
 
+const MOTORES_ENLACE = [['tikwm', mediaConTikwm], ['APIs', mediaConApis], ['btch', mediaConBtch]]
+let motorBueno = null // el último motor que funcionó se prueba primero (así no se pierde tiempo en los caídos)
 async function obtenerMedia(link) {
   const fallos = []
-  for (const [nombre, fn] of [['tikwm', mediaConTikwm], ['btch', mediaConBtch], ['APIs', mediaConApis]]) {
+  const orden = [...MOTORES_ENLACE].sort((x, y) => (y[0] === motorBueno) - (x[0] === motorBueno))
+  for (const [nombre, fn] of orden) {
     try {
-      return await fn(link)
+      const r = await fn(link)
+      motorBueno = nombre
+      return r
     } catch (e) {
       fallos.push(`${nombre}: ${String(e.message).split('\n')[0]}`)
+      console.log(`[tiktok] enlace: ${nombre} falló: ${String(e.message).split('\n')[0]}`)
+      if (nombre === motorBueno) motorBueno = null
     }
   }
   throw new Error(fallos.join(' | '))
@@ -172,9 +180,9 @@ async function pedirListaTikwm(ruta, params) {
           }
           const { data } = metodo === 'POST'
             ? await axios.post(`${base}/api/${ruta}`, new URLSearchParams(params).toString(), {
-                headers: { ...cabeceras, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, timeout: 25000
+                headers: { ...cabeceras, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, timeout: 10000
               })
-            : await axios.get(`${base}/api/${ruta}`, { params, headers: cabeceras, timeout: 25000 })
+            : await axios.get(`${base}/api/${ruta}`, { params, headers: cabeceras, timeout: 10000 })
           if (data?.code === 0 && data.data) return { d: data.data, base }
           if (/limit/i.test(String(data?.msg))) { await sleep(1400); continue }
           throw new Error(data?.msg || 'TikTok no devolvió resultados.')
@@ -198,20 +206,20 @@ const EXT_NO_VIDEO = /\.(jpe?g|png|webp|heic|mp3|m4a)(\?|$)/i
 function juntarResultados(n, directos = [], enlaces = new Set(), prof = 0) {
   if (n == null || prof > 8) return { directos, enlaces }
   if (typeof n === 'string') {
-    for (const m of n.matchAll(/tiktok\.com\/(@[\w.\-]+)\/video\/(\d+)/gi)) enlaces.add(`https://www.tiktok.com/${m[1]}/video/${m[2]}`)
+    for (const m of n.matchAll(/tiktok\.com\/(@[\w.\-]+)\/video\/(\d{17,20})/gi)) enlaces.add(`https://www.tiktok.com/${m[1]}/video/${m[2]}`)
   } else if (Array.isArray(n)) {
     n.forEach(x => juntarResultados(x, directos, enlaces, prof + 1))
   } else if (typeof n === 'object') {
     const urls = [...new Set(CLAVES_VIDEO.map(k => n[k]).filter(u => esUrl(u) && !EXT_NO_VIDEO.test(u)))]
     const autor = typeof n.author === 'string' ? n.author : n.author?.unique_id || n.author?.username || n.author?.uniqueId
     const usuario = String(autor || n.unique_id || n.username || '').replace(/^@/, '')
-    const id = n.video_id || n.aweme_id || n.id
+    const id = [n.video_id, n.aweme_id, n.id].map(String).find(x => /^\d{17,20}$/.test(x))
     if (urls.length) {
       directos.push({
         urls, titulo: recortar(n.title || n.desc || n.description, 80), autor: usuario.slice(0, 30),
         duracion: Number(n.duration) || 0, vistas: n.play_count, likes: n.digg_count
       })
-    } else if (usuario && /^[\w.\-]+$/.test(usuario) && /^\d{8,}$/.test(String(id))) {
+    } else if (usuario && /^[\w.\-]+$/.test(usuario) && id) {
       enlaces.add(`https://www.tiktok.com/@${usuario}/video/${id}`)
     }
     for (const v of Object.values(n)) juntarResultados(v, directos, enlaces, prof + 1)
@@ -232,6 +240,7 @@ async function buscarConApis(consulta) {
     const nombre = pedidos[i][0]
     if (r.status === 'rejected') return motivos.push(`${nombre}: ${r.reason?.response?.status ? `HTTP ${r.reason.response.status}` : r.reason?.message}`)
     const j = juntarResultados(r.value?.data)
+    console.log(`[tiktok] ${nombre}: HTTP ${r.value?.status}, ${j.directos.length} directos, ${j.enlaces.size} enlaces · muestra: ${JSON.stringify(r.value?.data).slice(0, 220)}`)
     if (!j.directos.length && !j.enlaces.size) motivos.push(`${nombre}: sin resultados`)
     directos.push(...j.directos)
     j.enlaces.forEach(e => enlaces.add(e))
@@ -239,6 +248,41 @@ async function buscarConApis(consulta) {
   const lista = [...directos, ...[...enlaces].map(link => ({ link, autor: link.match(/@([\w.\-]+)/)?.[1] || '' }))]
   if (!lista.length) throw new Error(motivos.join(' · ') || 'las APIs no devolvieron videos')
   return lista
+}
+
+
+// Respaldo final: buscadores web (DuckDuckGo, Bing, Brave) → enlaces de tiktok.com/@usuario/video/id
+async function buscarPorWeb(consulta, minimo = 8) {
+  const consultas = [`${consulta} tiktok site:tiktok.com/@`, `${consulta} tiktok video`]
+  const enlaces = new Set()
+  const motivos = []
+  for (const q of consultas) {
+    await buscarPorWebUna(q, enlaces, motivos)
+    if (enlaces.size >= minimo) break
+  }
+  if (!enlaces.size) throw new Error(`los buscadores web no dieron videos (${motivos.join(' · ') || 'sin resultados'})`)
+  return [...enlaces].map(link => ({ link, autor: link.match(/@([\w.\-]+)/)?.[1] || '' }))
+}
+
+async function buscarPorWebUna(q, enlaces, motivos) {
+  const H = { 'User-Agent': UA, 'Accept-Language': 'es-MX,es;q=0.9' }
+  const motores = [
+    ['DuckDuckGo', () => axios.post('https://html.duckduckgo.com/html/', new URLSearchParams({ q }).toString(), { headers: { ...H, 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 15000 })],
+    ['Bing', () => axios.get('https://www.bing.com/search', { params: { q, count: 30, setlang: 'es' }, headers: H, timeout: 15000 })],
+    ['Brave', () => axios.get('https://search.brave.com/search', { params: { q, source: 'web' }, headers: H, timeout: 15000 })]
+  ]
+  for (const [nombre, pedir] of motores) {
+    try {
+      const { data } = await pedir()
+      const texto = String(data).replace(/&amp;/g, '&').replace(/\\u002[fF]/g, '/').replace(/\\\//g, '/').replace(/%2F/gi, '/').replace(/%40/g, '@')
+      const antes = enlaces.size
+      for (const m of texto.matchAll(/tiktok\.com\/(@[\w.\-]+)\/video\/(\d{17,20})/gi)) enlaces.add(`https://www.tiktok.com/${m[1]}/video/${m[2]}`)
+      console.log(`[tiktok] ${nombre} (web): ${enlaces.size - antes} enlaces nuevos`)
+    } catch (e) {
+      motivos.push(`${nombre}: ${e.response?.status ? `HTTP ${e.response.status}` : e.message}`)
+    }
+    if (enlaces.size >= 16) break
+  }
 }
 
 // Motor de enlace con las APIs de MaxiProyec (Delirius y FAA). Se pueden cambiar con TIKTOK_APIS (plantillas con {url}, separadas por coma).
@@ -279,11 +323,13 @@ const aVideo = (v, base) => ({
 })
 
 // consulta vacía = videos en tendencia
+let busquedaTikwmCaidaHasta = 0 // si tikwm dio 403/timeout, se salta 10 min (no pierde 30 s en cada búsqueda)
 async function buscarVideos(consulta, cantidad) {
   const pedir = Math.min(30, cantidad + 6) // de sobra, por si alguno no se puede bajar o es de fotos
   let videos
   let fallo
   try {
+    if (consulta && busquedaTikwmCaidaHasta > Date.now()) throw Object.assign(new Error('tikwm omitido (bloqueó hace poco)'), { omitido: true })
     let r
     if (consulta) {
       r = await pedirListaTikwm('feed/search', { keywords: consulta, count: String(pedir), cursor: '0', web: '1', hd: '1' })
@@ -297,9 +343,13 @@ async function buscarVideos(consulta, cantidad) {
     videos = lista.filter(v => !v.images?.length).map(v => aVideo(v, r.base)).filter(v => v.urls.length)
   } catch (e) {
     fallo = e
-    console.log(`[tiktok] tikwm falló (${e.message}), pruebo APIs de respaldo`)
+    if (!e.omitido && /403|timeout|ENOTFOUND|ECONN/i.test(String(e.message))) busquedaTikwmCaidaHasta = Date.now() + 10 * 60 * 1000
+    console.log(`[tiktok] tikwm falló (${e.message}), pruebo APIs y buscadores web`)
     if (consulta) {
-      try { videos = await buscarConApis(consulta) } catch (e2) { fallo = new Error(`tikwm: ${e.message} | respaldo: ${e2.message}`) }
+      // las dos fuentes a la vez: se gasta el tiempo de la más lenta, no la suma
+      const [rApis, rWeb] = await Promise.allSettled([buscarConApis(consulta), buscarPorWeb(consulta, cantidad + 4)])
+      videos = [...(rApis.value || []), ...(rWeb.value || [])]
+      if (!videos.length) fallo = new Error([`tikwm: ${e.message}`, rApis.reason && `APIs: ${rApis.reason.message}`, rWeb.reason && `web: ${rWeb.reason.message}`].filter(Boolean).join(' | '))
     }
   }
   if (!videos?.length) {
@@ -314,20 +364,18 @@ async function buscarVideos(consulta, cantidad) {
 async function bajarVarios(videos, cantidad) {
   const listos = []
   let i = 0
-  const bajarUno = async v => {
+  const bajarUno = async (v, k) => {
     let urls = v.urls
     if (!urls?.length && v.link) {
-      await sleep(1200)
+      await sleep(k * 1100) // escalonado: tikwm solo permite 1 petición por segundo
       urls = (await obtenerMedia(v.link)).videos
     }
     return bajarVideo(urls)
   }
   try {
     while (listos.length < cantidad && i < videos.length) {
-      const directo = !!videos[i].urls?.length
-      const hastaN = directo ? Math.min(3, cantidad - listos.length) : 1
-      const lote = []
-      while (lote.length < hastaN && i < videos.length && !!videos[i].urls?.length === directo) lote.push(videos[i++])
+      const lote = videos.slice(i, i + Math.min(3, Math.max(1, cantidad - listos.length)))
+      i += lote.length
       const res = await Promise.allSettled(lote.map(bajarUno))
       res.forEach((r, k) => {
         if (r.status !== 'fulfilled') return
