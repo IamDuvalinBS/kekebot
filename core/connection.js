@@ -14,13 +14,31 @@ import { handleMessage } from './handler.js'
 import { dropGroup, norm } from './utils.js'
 import { getChat } from './database.js'
 
+let pairingNumber = config.pairingNumber // se pregunta una sola vez
+
+async function askNumber() {
+  if (pairingNumber) return pairingNumber
+  if (!process.stdin.isTTY) return ''
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  pairingNumber = (await rl.question('Número del bot con código de país (sin +): ')).replace(/\D/g, '')
+  rl.close()
+  return pairingNumber
+}
+
 export async function connect() {
   const { state, saveCreds } = await useMongoAuthState()
-  const { version } = await fetchLatestBaileysVersion()
+
+  let version
+  try {
+    ;({ version } = await fetchLatestBaileysVersion())
+    logger.info(`Versión de WhatsApp Web: ${version.join('.')}`)
+  } catch (err) {
+    logger.warn(`No pude obtener la última versión (${err.message}), uso la de la librería`)
+  }
 
   const silent = pino({ level: 'silent' })
   const sock = makeWASocket({
-    version,
+    ...(version ? { version } : {}),
     logger: silent,
     auth: {
       creds: state.creds,
@@ -31,24 +49,29 @@ export async function connect() {
     markOnlineOnConnect: false
   })
 
-  // Vinculación por código (sin QR)
+  // ───── Vinculación por código (sin QR) ─────
+  // Se pide el número UNA vez y el código se solicita cuando WhatsApp ya está listo (evento qr)
+  let codeRequested = false
   if (!sock.authState.creds.registered) {
-    let number = config.pairingNumber
-    if (!number && process.stdin.isTTY) {
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-      number = (await rl.question('Número del bot con código de país (sin +): ')).replace(/\D/g, '')
-      rl.close()
-    }
+    const number = await askNumber()
     if (!number) {
       logger.error('Define PAIRING_NUMBER en core/config.js o en las variables de entorno')
       process.exit(1)
     }
-    setTimeout(async () => {
-      const code = await sock.requestPairingCode(number)
-      logger.info(`CÓDIGO DE VINCULACIÓN: ${code}`)
-    }, 3000)
+    sock.ev.on('connection.update', async ({ qr }) => {
+      if (!qr || codeRequested) return
+      codeRequested = true
+      try {
+        const code = await sock.requestPairingCode(number)
+        logger.info(`CÓDIGO DE VINCULACIÓN: ${code}`)
+      } catch (err) {
+        codeRequested = false
+        logger.warn(`No pude pedir el código: ${err.message}`)
+      }
+    })
   }
 
+  // Guarda creds en orden (y permite esperar a que terminen antes de reconectar)
   let pendingSave = Promise.resolve()
   sock.ev.on('creds.update', () => {
     pendingSave = pendingSave.then(() => saveCreds()).catch(err => logger.warn(`No pude guardar creds: ${err.message}`))
@@ -56,7 +79,9 @@ export async function connect() {
 
   let closed = false
   sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
-    if (connection === 'open') logger.info('Conectado a WhatsApp')
+    if (connection === 'open') {
+      logger.info('Conectado a WhatsApp')
+    }
     if (connection === 'close') {
       if (closed) return // evita reconectar dos veces
       closed = true
@@ -68,14 +93,15 @@ export async function connect() {
       }
 
       logger.warn(`Conexión cerrada (${code}). Reconectando...`)
+      if (code === 405) logger.warn('405: WhatsApp rechazó la conexión. Si se repite, actualiza la librería (npm install) o espera unos minutos.')
 
-      // Espera a que las credenciales nuevas queden guardadas en Mongo
       await pendingSave
-      // Apaga el socket viejo para que no pise las creds del nuevo
       try { sock.ev.removeAllListeners() } catch {}
       try { sock.end?.(undefined) } catch {}
 
-      setTimeout(() => connect().catch(err => logger.error(err, 'Error al reconectar')), 3000)
+      // 405 = rechazo: espera más para no empeorarlo
+      const wait = code === 405 ? 10000 : 3000
+      setTimeout(() => connect().catch(err => logger.error(err, 'Error al reconectar')), wait)
     }
   })
 
