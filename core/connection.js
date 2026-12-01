@@ -50,25 +50,27 @@ export async function connect() {
   })
 
   // ───── Vinculación por código (sin QR) ─────
-  // Se pide el número UNA vez y el código se solicita cuando WhatsApp ya está listo (evento qr)
-  let codeRequested = false
+  // Se pide el número UNA vez. El código se solicita con el evento qr o, si no llega, a los 3 s.
+  let closed = false
   if (!sock.authState.creds.registered) {
     const number = await askNumber()
     if (!number) {
       logger.error('Define PAIRING_NUMBER en core/config.js o en las variables de entorno')
       process.exit(1)
     }
-    sock.ev.on('connection.update', async ({ qr }) => {
-      if (!qr || codeRequested) return
+    let codeRequested = false
+    const requestCode = async () => {
+      if (codeRequested || closed) return
       codeRequested = true
       try {
         const code = await sock.requestPairingCode(number)
         logger.info(`CÓDIGO DE VINCULACIÓN: ${code}`)
       } catch (err) {
-        codeRequested = false
         logger.warn(`No pude pedir el código: ${err.message}`)
       }
-    })
+    }
+    sock.ev.on('connection.update', ({ qr }) => { if (qr) requestCode() })
+    setTimeout(requestCode, 3000)
   }
 
   // Guarda creds en orden (y permite esperar a que terminen antes de reconectar)
@@ -77,7 +79,6 @@ export async function connect() {
     pendingSave = pendingSave.then(() => saveCreds()).catch(err => logger.warn(`No pude guardar creds: ${err.message}`))
   })
 
-  let closed = false
   sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
     if (connection === 'open') {
       logger.info('Conectado a WhatsApp')
