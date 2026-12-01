@@ -14,10 +14,10 @@ const DEFAULTS = {
 
 // ═════════ BOTONES DEL MENÚ (dejas vacío = ese botón no aparece) ═════════
 const LINKS = {
-  channel: '', // 📢 CANAL OFICIAL
+  channel: 'https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38', // 📢 CANAL OFICIAL
   community: 'https://chat.whatsapp.com/DnWYpCBy9Eh1jTNiCSZ3LG', // 🧸 Comunidad
-  group: '', // 🌺 Grupo oficial
-  web: '' // ⚙️ Nuestra página
+  group: 'https://chat.whatsapp.com/DJO1MLxgRqpFx8N81bSbEF?s=cl&p=a&mlu=4&ilr=4', // 🌺 Grupo oficial
+  web: 'https://mamboweb.iamduvalin-43c.workers.dev?v=5' // ⚙️ Nuestra página
 }
 const SIGNATURE = '~ Team Keke 💚 ˓ˋ🐱ˊ˒' // firma que sale bajo el título del menú
 const CHANNEL_NAME = 'Keke Bot • Canal Oficial' // texto de "Reenviado de ..."
