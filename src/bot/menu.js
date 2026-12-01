@@ -30,6 +30,7 @@ const CATEGORIES = {
   perfil: 'PERFIL',
   random: 'RANDOM',
   gacha: 'GACHA',
+  descargas: 'DESCARGAS 📥',
   admin: 'ADMINISTRACIÓN 👮',
   musica: 'MUSICA'
 }
