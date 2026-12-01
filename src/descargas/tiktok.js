@@ -163,25 +163,59 @@ async function bajarVideo(urls) {
 async function pedirListaTikwm(ruta, params) {
   let ultimo
   for (const base of TIKWM) {
-    for (let intento = 0; intento < 3; intento++) {
-      try {
-        const { data } = await axios.post(`${base}/api/${ruta}`, new URLSearchParams(params).toString(), {
-          headers: {
+    for (const metodo of ['GET', 'POST']) { // tikwm a veces bloquea uno de los dos (403)
+      for (let intento = 0; intento < 3; intento++) {
+        try {
+          const cabeceras = {
             'User-Agent': UA, Accept: 'application/json, text/javascript, */*; q=0.01', Origin: base, Referer: `${base}/`,
-            'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
-          },
-          timeout: 25000
-        })
-        if (data?.code === 0 && data.data) return { d: data.data, base }
-        if (/limit/i.test(String(data?.msg))) { await sleep(1400); continue }
-        throw new Error(data?.msg || 'TikTok no devolvió resultados.')
-      } catch (e) {
-        ultimo = e
-        if (!/limit/i.test(String(e.message))) break // pasa al otro dominio
+            'X-Requested-With': 'XMLHttpRequest'
+          }
+          const { data } = metodo === 'POST'
+            ? await axios.post(`${base}/api/${ruta}`, new URLSearchParams(params).toString(), {
+                headers: { ...cabeceras, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, timeout: 25000
+              })
+            : await axios.get(`${base}/api/${ruta}`, { params, headers: cabeceras, timeout: 25000 })
+          if (data?.code === 0 && data.data) return { d: data.data, base }
+          if (/limit/i.test(String(data?.msg))) { await sleep(1400); continue }
+          throw new Error(data?.msg || 'TikTok no devolvió resultados.')
+        } catch (e) {
+          ultimo = e
+          console.log(`[tiktok] ${ruta} ${metodo} ${base.replace('https://', '')}: ${e.response?.status ? `HTTP ${e.response.status}` : e.message}`)
+          break // siguiente método / dominio
+        }
       }
     }
   }
   throw ultimo || new Error('tikwm no respondió')
+}
+
+// Respaldo: APIs públicas de búsqueda con respuesta variable → se busca cualquier video dentro del JSON
+const CLAVES_VIDEO = ['play', 'hdplay', 'video', 'video_url', 'nowm', 'no_watermark', 'play_url', 'download']
+function* objetosConVideo(n) {
+  if (!n || typeof n !== 'object') return
+  if (!Array.isArray(n) && CLAVES_VIDEO.some(k => typeof n[k] === 'string' && /^https?:\/\//.test(n[k]))) { yield n; return }
+  for (const v of Array.isArray(n) ? n : Object.values(n)) yield* objetosConVideo(v)
+}
+async function buscarConApis(consulta) {
+  const APIS = [
+    q => `https://api.siputzx.my.id/api/s/tiktok?query=${encodeURIComponent(q)}`,
+    q => `https://api.ryzumi.vip/api/search/tiktok?query=${encodeURIComponent(q)}`
+  ]
+  let ultimo = new Error('ninguna API de respaldo respondió')
+  for (const armar of APIS) {
+    try {
+      const { data } = await axios.get(armar(consulta), { timeout: 25000, headers: { 'User-Agent': UA } })
+      const videos = [...objetosConVideo(data)].map(v => ({
+        urls: [...new Set(CLAVES_VIDEO.map(k => v[k]).filter(u => typeof u === 'string' && /^https?:\/\//.test(u)))],
+        titulo: recortar(v.title || v.desc || v.description, 80),
+        autor: String(v.author?.unique_id || v.author?.username || v.author?.nickname || v.author || '').trim().slice(0, 30),
+        duracion: Number(v.duration) || 0,
+        vistas: v.play_count, likes: v.digg_count
+      })).filter(v => v.urls.length)
+      if (videos.length) return videos
+    } catch (e) { ultimo = e }
+  }
+  throw ultimo
 }
 
 const aVideo = (v, base) => ({
@@ -196,19 +230,31 @@ const aVideo = (v, base) => ({
 // consulta vacía = videos en tendencia
 async function buscarVideos(consulta, cantidad) {
   const pedir = Math.min(30, cantidad + 6) // de sobra, por si alguno no se puede bajar o es de fotos
-  let r
-  if (consulta) {
-    r = await pedirListaTikwm('feed/search', { keywords: consulta, count: String(pedir), cursor: '0', web: '1', hd: '1' })
-  } else {
-    let ultimo
-    for (const region of ['CO', 'US']) {
-      try { r = await pedirListaTikwm('feed/list', { region, count: String(pedir), hd: '1' }); break } catch (e) { ultimo = e }
+  let videos
+  let fallo
+  try {
+    let r
+    if (consulta) {
+      r = await pedirListaTikwm('feed/search', { keywords: consulta, count: String(pedir), cursor: '0', web: '1', hd: '1' })
+    } else {
+      for (const region of ['CO', 'US']) {
+        try { r = await pedirListaTikwm('feed/list', { region, count: String(pedir), hd: '1' }); break } catch (e) { fallo = e }
+      }
+      if (!r) throw fallo
     }
-    if (!r) throw ultimo
+    const lista = Array.isArray(r.d) ? r.d : r.d.videos || []
+    videos = lista.filter(v => !v.images?.length).map(v => aVideo(v, r.base)).filter(v => v.urls.length)
+  } catch (e) {
+    fallo = e
+    console.log(`[tiktok] tikwm falló (${e.message}), pruebo APIs de respaldo`)
+    if (consulta) {
+      try { videos = await buscarConApis(consulta) } catch (e2) { fallo = new Error(`tikwm: ${e.message} | respaldo: ${e2.message}`) }
+    }
   }
-  const lista = Array.isArray(r.d) ? r.d : r.d.videos || []
-  const videos = lista.filter(v => !v.images?.length).map(v => aVideo(v, r.base)).filter(v => v.urls.length)
-  if (!videos.length) throw new Error(consulta ? `No encontré videos de "${recortar(consulta, 40)}".` : 'No hay videos en tendencia ahora.')
+  if (!videos?.length) {
+    if (fallo) throw fallo
+    throw new Error(consulta ? `No encontré videos de "${recortar(consulta, 40)}".` : 'No hay videos en tendencia ahora.')
+  }
   return videos
 }
 

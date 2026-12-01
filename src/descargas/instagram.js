@@ -33,9 +33,43 @@ async function conBtch(link) {
   return recolectar(await conLimite(igdl(link), 30000))
 }
 
+const codigoDe = link => link.match(/instagram\.com\/(?:[\w.]+\/)?(?:p|reels?|tv)\/([\w-]+)/i)?.[1]
+const desescapar = t => String(t).replace(/\\u0026/g, '&').replace(/\\\//g, '/').replace(/&amp;/g, '&')
+
+// Consulta interna de Instagram (la que usa la web para un post público)
+async function conGraphql(link) {
+  const code = codigoDe(link)
+  if (!code) throw new Error('no pude leer el código del post')
+  const { data } = await axios.get('https://www.instagram.com/graphql/query/', {
+    params: { doc_id: '8845758582119845', variables: JSON.stringify({ shortcode: code, fetch_tagged_user_count: null, hoisted_comment_id: null, hoisted_reply_id: null }) },
+    headers: { 'User-Agent': UA, 'X-IG-App-ID': '936619743392459', 'Accept-Language': 'es-419,es;q=0.9' },
+    timeout: 25000
+  })
+  const m = data?.data?.xdt_shortcode_media || data?.data?.shortcode_media
+  if (!m) throw new Error('Instagram no devolvió el post')
+  const nodos = m.edge_sidecar_to_children?.edges?.map(e => e.node) || [m]
+  const urls = nodos.map(n => (n.is_video ? n.video_url : n.display_url)).filter(Boolean)
+  if (!urls.length) throw new Error('sin medios')
+  return urls
+}
+
+// La página "embed" pública del post
+async function conEmbed(link) {
+  const code = codigoDe(link)
+  if (!code) throw new Error('no pude leer el código del post')
+  const { data: html } = await axios.get(`https://www.instagram.com/p/${code}/embed/captioned/`, {
+    headers: { 'User-Agent': UA, 'Accept-Language': 'es-419,es;q=0.9' }, timeout: 25000
+  })
+  const videos = [...String(html).matchAll(/"video_url":"(.*?)"/g)].map(m => desescapar(m[1]))
+  if (videos.length) return videos
+  const fotos = [...String(html).matchAll(/class="EmbeddedMediaImage"[^>]*?src="(.*?)"/g)].map(m => desescapar(m[1]))
+  if (!fotos.length) throw new Error('sin medios')
+  return fotos
+}
+
 const APIS = [
   l => `https://api.siputzx.my.id/api/d/igdl?url=${encodeURIComponent(l)}`,
-  l => `https://api.vreden.my.id/api/igdownload?url=${encodeURIComponent(l)}`
+  l => `https://api.ryzumi.vip/api/downloader/igdl?url=${encodeURIComponent(l)}`
 ]
 async function conApis(link) {
   let ultimo = new Error('ninguna API respondió')
@@ -49,15 +83,16 @@ async function conApis(link) {
   throw ultimo
 }
 
-async function obtenerEnlaces(link) {
+async function obtenerEnlaces(textoLink) {
+  const link = textoLink.split('?')[0] // fuera ?fqnt=..., ?igsh=... (estorban a los servicios)
   const fallos = []
-  for (const [nombre, fn] of [['btch', conBtch], ['api', conApis]]) {
+  for (const [nombre, fn] of [['btch', conBtch], ['graphql', conGraphql], ['embed', conEmbed], ['api', conApis]]) {
     try {
       const urls = [...new Set(await fn(link))]
       if (urls.length) return urls.slice(0, MAX_ITEMS)
       fallos.push(`${nombre}: sin medios`)
     } catch (e) {
-      fallos.push(`${nombre}: ${String(e.message).split('\n')[0]}`)
+      fallos.push(`${nombre}: ${String(e.response?.status ? `HTTP ${e.response.status}` : e.message).split('\n')[0]}`)
     }
   }
   throw new Error(`Instagram no respondió (post privado, borrado o servicio caído). ${fallos.join(' | ')}`)
