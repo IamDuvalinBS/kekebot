@@ -10,6 +10,9 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const TIKWM = ['https://www.tikwm.com', 'https://tikwm.com']
 const MAX_VIDEO_MB = 100 // por encima va como documento
 const MAX_FOTOS = 10
+const MAX_VIDEOS = 10 // máximo en una búsqueda
+const POR_DEFECTO = 3 // si el usuario no pide cantidad
+const MAX_ALBUM_MB = 60 // en álbum, videos más pesados se saltan
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // ───────────── Utilidades ─────────────
@@ -26,6 +29,26 @@ const reloj = seg => {
 }
 const borrar = ruta => { try { if (ruta) fs.unlinkSync(ruta) } catch {} }
 const absoluta = (u, base) => (!u ? '' : String(u).startsWith('/') ? `${base}${u}` : u)
+
+// ───────────── Álbum (Baileys de Fer: { album: [...] }) ─────────────
+// Si el álbum falla, manda los archivos sueltos para no perder nada.
+async function enviarAlbum(sock, from, items, quoted) {
+  const opciones = { quoted, mediaUploadTimeoutMs: 10 * 60 * 1000 }
+  const contenido = i => ({
+    [i.tipo]: { url: i.ruta },
+    ...(i.tipo === 'video' ? { mimetype: 'video/mp4' } : {}),
+    ...(i.caption ? { caption: i.caption } : {})
+  })
+  if (items.length > 1) {
+    try {
+      await sock.sendMessage(from, { album: items.map(contenido) }, opciones)
+      return
+    } catch (e) {
+      console.log(`[album] falló, mando sueltos: ${e.message}`)
+    }
+  }
+  for (const i of items) await sock.sendMessage(from, contenido(i), opciones)
+}
 
 // ───────────── Motor 1: tikwm ─────────────
 async function pedirTikwm(link, metodo, base) {
@@ -135,6 +158,98 @@ async function bajarVideo(urls) {
   throw ultimo || new Error('No pude bajar el video')
 }
 
+
+// ───────────── Búsqueda / tendencias (tikwm) ─────────────
+async function pedirListaTikwm(ruta, params) {
+  let ultimo
+  for (const base of TIKWM) {
+    for (let intento = 0; intento < 3; intento++) {
+      try {
+        const { data } = await axios.post(`${base}/api/${ruta}`, new URLSearchParams(params).toString(), {
+          headers: {
+            'User-Agent': UA, Accept: 'application/json, text/javascript, */*; q=0.01', Origin: base, Referer: `${base}/`,
+            'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
+          },
+          timeout: 25000
+        })
+        if (data?.code === 0 && data.data) return { d: data.data, base }
+        if (/limit/i.test(String(data?.msg))) { await sleep(1400); continue }
+        throw new Error(data?.msg || 'TikTok no devolvió resultados.')
+      } catch (e) {
+        ultimo = e
+        if (!/limit/i.test(String(e.message))) break // pasa al otro dominio
+      }
+    }
+  }
+  throw ultimo || new Error('tikwm no respondió')
+}
+
+const aVideo = (v, base) => ({
+  urls: [...new Set([v.play, v.hdplay].filter(Boolean).map(u => absoluta(u, base)))],
+  titulo: recortar(v.title, 80),
+  autor: String(v.author?.unique_id || v.author?.nickname || '').trim().slice(0, 30),
+  duracion: v.duration,
+  vistas: v.play_count,
+  likes: v.digg_count
+})
+
+// consulta vacía = videos en tendencia
+async function buscarVideos(consulta, cantidad) {
+  const pedir = Math.min(30, cantidad + 6) // de sobra, por si alguno no se puede bajar o es de fotos
+  let r
+  if (consulta) {
+    r = await pedirListaTikwm('feed/search', { keywords: consulta, count: String(pedir), cursor: '0', web: '1', hd: '1' })
+  } else {
+    let ultimo
+    for (const region of ['CO', 'US']) {
+      try { r = await pedirListaTikwm('feed/list', { region, count: String(pedir), hd: '1' }); break } catch (e) { ultimo = e }
+    }
+    if (!r) throw ultimo
+  }
+  const lista = Array.isArray(r.d) ? r.d : r.d.videos || []
+  const videos = lista.filter(v => !v.images?.length).map(v => aVideo(v, r.base)).filter(v => v.urls.length)
+  if (!videos.length) throw new Error(consulta ? `No encontré videos de "${recortar(consulta, 40)}".` : 'No hay videos en tendencia ahora.')
+  return videos
+}
+
+// Baja hasta `cantidad` videos (de a lotes de 3 en paralelo), saltando los que fallen o pesen mucho.
+async function bajarVarios(videos, cantidad) {
+  const listos = []
+  let i = 0
+  try {
+    while (listos.length < cantidad && i < videos.length) {
+      const lote = videos.slice(i, i + Math.min(3, cantidad - listos.length))
+      i += lote.length
+      const res = await Promise.allSettled(lote.map(v => bajarVideo(v.urls)))
+      res.forEach((r, k) => {
+        if (r.status !== 'fulfilled') return
+        if (fs.statSync(r.value).size / (1024 * 1024) > MAX_ALBUM_MB) return borrar(r.value)
+        listos.push({ ...lote[k], ruta: r.value })
+      })
+    }
+  } catch (e) {
+    listos.forEach(l => borrar(l.ruta))
+    throw e
+  }
+  return listos.slice(0, cantidad)
+}
+
+// ".tt keke 6" · ".tt 6 keke" · ".tt 6" (tendencias) · ".tt keke" (3 por defecto)
+function leerPedido(texto) {
+  const partes = String(texto || '').trim().split(/\s+/).filter(Boolean)
+  const esNum = x => x && /^\d{1,2}$/.test(x)
+  let cantidad
+  if (partes.length && esNum(partes[partes.length - 1])) cantidad = Number(partes.pop())
+  else if (partes.length && esNum(partes[0])) cantidad = Number(partes.shift())
+  return {
+    consulta: partes.join(' '),
+    cantidad: Math.min(MAX_VIDEOS, Math.max(1, cantidad || POR_DEFECTO)),
+    pidioCantidad: cantidad !== undefined
+  }
+}
+
+const pie = v => [v.autor && `@${v.autor}`, v.titulo].filter(Boolean).join(' · ')
+
 const tarjeta = m => card({
   title: 'TIKTOK',
   icon: '🎵',
@@ -151,31 +266,85 @@ const tarjeta = m => card({
 export default {
   name: 'tiktok',
   aliases: ['tt'],
-  description: 'Descarga videos y fotos de TikTok sin marca de agua',
+  description: 'Descarga TikToks por enlace o busca videos (.tt <búsqueda> [cantidad])',
   async run({ sock, from, msg, reply, text, usedPrefix: p }) {
+    const opciones = { quoted: msg, mediaUploadTimeoutMs: 10 * 60 * 1000 }
     const link = sacarLink(text)
+    const ayuda = () => reply(card({
+      title: 'TIKTOK',
+      icon: '🎵',
+      intro: 'Pásame un enlace o dime qué buscar',
+      fields: [
+        ['Enlace', `${p}tt https://www.tiktok.com/@usuario/video/123`, '🔗'],
+        ['Buscar', `${p}tt gatos (manda 3)`, '🔎'],
+        ['Cantidad', `${p}tt gatos 6 (máx. ${MAX_VIDEOS})`, '🔢'],
+        ['Tendencias', `${p}tt 6`, '🔥']
+      ],
+      outro: 'SIN MARCA DE AGUA'
+    }))
 
-    if (!link || !esLinkTikTok(link)) {
-      return reply(card({
-        title: 'TIKTOK',
-        icon: '🎵',
-        intro: 'Pásame un enlace de TikTok',
-        fields: [['Uso', `${p}tt https://www.tiktok.com/@usuario/video/123`, '💡']],
-        outro: 'SIN MARCA DE AGUA'
-      }))
+    if (!String(text || '').trim()) return ayuda()
+
+    // ───── Modo búsqueda (no hay enlace) ─────
+    if (!link) {
+      const { consulta, cantidad } = leerPedido(text)
+      let listos = []
+      try {
+        const encontrados = await buscarVideos(consulta, cantidad)
+        listos = await bajarVarios(encontrados, cantidad)
+        if (!listos.length) throw new Error('No pude bajar ninguno de los videos, intenta de nuevo.')
+
+        const intro = consulta ? `Resultados de "${recortar(consulta, 40)}"` : 'Videos en tendencia'
+        const cabecera = card({
+          title: 'TIKTOK',
+          icon: '🎵',
+          intro,
+          fields: [['Videos', `${listos.length}`, '🎬']],
+          outro: 'SIN MARCA DE AGUA'
+        })
+        const items = listos.map((v, i) => ({
+          tipo: 'video',
+          ruta: v.ruta,
+          caption: i === 0 ? `${cabecera}\n\n1. ${pie(v)}` : `${i + 1}. ${pie(v)}`.slice(0, 200)
+        }))
+        await enviarAlbum(sock, from, items, msg)
+      } catch (e) {
+        console.log(`[tiktok] busqueda: ${e.stack || e.message}`)
+        await reply(card({
+          title: 'TIKTOK',
+          icon: '⚠️',
+          intro: 'No pude buscar en TikTok',
+          lines: [String(e.message).split('\n')[0].slice(0, 200)],
+          outro: 'INTENTA DE NUEVO'
+        }))
+      } finally {
+        listos.forEach(l => borrar(l.ruta))
+      }
+      return
     }
 
+    // ───── Modo enlace ─────
+    if (!esLinkTikTok(link)) return ayuda()
+
     let ruta
+    let rutasFotos = []
     try {
       const media = await obtenerMedia(link)
       const caption = tarjeta(media)
-      const opciones = { quoted: msg, mediaUploadTimeoutMs: 10 * 60 * 1000 }
 
       if (media.fotos.length && !media.videos.length) {
-        // Publicación de fotos: se mandan las primeras, la tarjeta va en la primera
-        for (const [i, url] of media.fotos.slice(0, MAX_FOTOS).entries()) {
-          await sock.sendMessage(from, { image: { url }, ...(i === 0 ? { caption } : {}) }, opciones)
-        }
+        // Publicación de fotos: se mandan juntas en álbum, la tarjeta va en la primera
+        const urls = media.fotos.slice(0, MAX_FOTOS)
+        rutasFotos = (await Promise.all(urls.map(async url => {
+          try {
+            const r = path.join(os.tmpdir(), `keke-ttimg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`)
+            const res = await axios.get(url, { responseType: 'arraybuffer', timeout: 30000, headers: { 'User-Agent': UA, Referer: 'https://www.tiktok.com/' } })
+            fs.writeFileSync(r, Buffer.from(res.data))
+            return r
+          } catch { return null }
+        }))).filter(Boolean)
+        if (!rutasFotos.length) throw new Error('No pude bajar las fotos')
+        await enviarAlbum(sock, from, rutasFotos.map((r, i) => ({ tipo: 'image', ruta: r, caption: i === 0 ? caption : undefined })), msg)
         return
       }
 
@@ -197,6 +366,7 @@ export default {
       }))
     } finally {
       borrar(ruta)
+      rutasFotos.forEach(borrar)
     }
   }
 }

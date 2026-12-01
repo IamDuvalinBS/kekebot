@@ -67,17 +67,56 @@ async function buscarVideo(consulta) {
     } catch {}
     return { id, url, titulo: data?.title || 'Sin título', canal: data?.author_name || 'Desconocido', duracion }
   }
-  const yt = await obtenerCliente()
-  const res = await yt.search(consulta, { type: 'video' })
-  const videos = res.videos ?? (res.results || []).filter(r => r.type === 'Video')
-  const v = videos[0]
-  if (!v?.id) throw new Error('No encontré ningún video con esa búsqueda.')
+  // 1) youtubei.js (con un reintento)  2) respaldo: leer la página de resultados
+  for (let intento = 0; intento < 2; intento++) {
+    try {
+      const yt = await obtenerCliente()
+      const res = await yt.search(consulta, { type: 'video' })
+      const videos = res.videos ?? (res.results || []).filter(r => r.type === 'Video')
+      const v = videos[0]
+      if (v?.id) {
+        return {
+          id: v.id,
+          url: `https://www.youtube.com/watch?v=${v.id}`,
+          titulo: textoDe(v.title) || 'Sin título',
+          canal: v.author?.name || 'Desconocido',
+          duracion: Number(v.duration?.seconds) || 0
+        }
+      }
+      break
+    } catch (e) {
+      console.log(`[busqueda] youtubei falló: ${String(e.message).split('\n')[0]}`)
+      clientePromise = null
+      await sleep(500)
+    }
+  }
+  return buscarPorScrape(consulta)
+}
+
+// ───────────── Respaldo de búsqueda: leer la página de resultados de YouTube ─────────────
+function* videoRenderers(nodo) {
+  if (!nodo || typeof nodo !== 'object') return
+  if (nodo.videoRenderer?.videoId) yield nodo.videoRenderer
+  for (const v of Array.isArray(nodo) ? nodo : Object.values(nodo)) yield* videoRenderers(v)
+}
+
+async function buscarPorScrape(consulta) {
+  const { data: html } = await axios.get('https://www.youtube.com/results', {
+    params: { search_query: consulta, sp: 'EgIQAQ%3D%3D' }, // solo videos
+    headers: { 'User-Agent': UA, 'Accept-Language': 'es-419,es;q=0.9', Cookie: 'CONSENT=YES+1; SOCS=CAI' },
+    timeout: 20000
+  })
+  const crudo = String(html).match(/var ytInitialData\s*=\s*(\{.+?\});\s*<\/script>/s)?.[1]
+  if (!crudo) throw new Error('YouTube no devolvió resultados legibles')
+  const v = videoRenderers(JSON.parse(crudo)).next().value
+  if (!v) throw new Error('No encontré ningún video con esa búsqueda.')
+  const seg = String(v.lengthText?.simpleText || '').split(':').reverse().reduce((a, n, i) => a + (Number(n) || 0) * 60 ** i, 0)
   return {
-    id: v.id,
-    url: `https://www.youtube.com/watch?v=${v.id}`,
-    titulo: textoDe(v.title) || 'Sin título',
-    canal: v.author?.name || 'Desconocido',
-    duracion: Number(v.duration?.seconds) || 0
+    id: v.videoId,
+    url: `https://www.youtube.com/watch?v=${v.videoId}`,
+    titulo: v.title?.runs?.[0]?.text || 'Sin título',
+    canal: v.ownerText?.runs?.[0]?.text || 'Desconocido',
+    duracion: seg
   }
 }
 
@@ -162,7 +201,7 @@ async function videoVreden(link) {
 }
 
 async function descargarVideo(link) {
-  const motores = [['yt-dlp', videoYtdlp], ['local', videoLocal], ['Vreden', videoVreden]]
+  const motores = [['yt-dlp', videoYtdlp], ['Vreden', videoVreden], ['local', videoLocal]]
   const fallos = []
   for (const [nombre, fn] of motores) {
     try {
@@ -247,7 +286,7 @@ export default {
         title: 'VIDEO',
         icon: '⚠️',
         intro: 'No pude descargar el video',
-        lines: [String(e.message).split('\n')[0].slice(0, 200)],
+        lines: String(e.message).split('\n').slice(0, 2).map(l => l.slice(0, 220)),
         outro: 'INTENTA DE NUEVO'
       }))
     } finally {

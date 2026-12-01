@@ -1,0 +1,167 @@
+// .instagram / .ig → descarga fotos y videos (posts, reels, carruseles) de Instagram. Todo en este archivo.
+// Motores (en orden): btch-downloader (igdl) → APIs públicas de respaldo.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import axios from 'axios'
+import { card } from '../../core/style.js'
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+const MAX_ITEMS = 10
+const MAX_VIDEO_MB = 100
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const conLimite = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error(`no respondió en ${ms / 1000}s`) })])
+const borrar = ruta => { try { if (ruta) fs.unlinkSync(ruta) } catch {} }
+
+const esLinkIG = s => /instagram\.com\/(?:p|reels?|tv|share)\//i.test(s)
+const sacarLink = s => String(s).match(/https?:\/\/\S+/)?.[0] || ''
+
+// Junta los enlaces de medios de cualquier forma de respuesta (ignora miniaturas y el enlace original)
+function recolectar(v, clave = '', salida = []) {
+  if (!v) return salida
+  if (typeof v === 'string') {
+    if (/^https?:\/\//i.test(v) && !/thumb|cover|preview|avatar|profile|poster/i.test(clave) && !/instagram\.com\/(?:p|reels?|tv|share)\//i.test(v)) salida.push(v)
+  } else if (Array.isArray(v)) v.forEach(x => recolectar(x, clave, salida))
+  else if (typeof v === 'object') Object.entries(v).forEach(([k, x]) => recolectar(x, k, salida))
+  return salida
+}
+
+async function conBtch(link) {
+  const mod = await import('btch-downloader')
+  const igdl = mod.igdl || mod.default?.igdl
+  if (typeof igdl !== 'function') throw new Error('btch-downloader no incluye igdl')
+  return recolectar(await conLimite(igdl(link), 30000))
+}
+
+const APIS = [
+  l => `https://api.siputzx.my.id/api/d/igdl?url=${encodeURIComponent(l)}`,
+  l => `https://api.vreden.my.id/api/igdownload?url=${encodeURIComponent(l)}`
+]
+async function conApis(link) {
+  let ultimo = new Error('ninguna API respondió')
+  for (const armar of APIS) {
+    try {
+      const { data } = await axios.get(armar(link), { timeout: 30000, headers: { 'User-Agent': UA } })
+      const urls = recolectar(data?.data ?? data?.result ?? data)
+      if (urls.length) return urls
+    } catch (e) { ultimo = e }
+  }
+  throw ultimo
+}
+
+async function obtenerEnlaces(link) {
+  const fallos = []
+  for (const [nombre, fn] of [['btch', conBtch], ['api', conApis]]) {
+    try {
+      const urls = [...new Set(await fn(link))]
+      if (urls.length) return urls.slice(0, MAX_ITEMS)
+      fallos.push(`${nombre}: sin medios`)
+    } catch (e) {
+      fallos.push(`${nombre}: ${String(e.message).split('\n')[0]}`)
+    }
+  }
+  throw new Error(`Instagram no respondió (post privado, borrado o servicio caído). ${fallos.join(' | ')}`)
+}
+
+// Baja a disco y detecta si es foto o video por el tipo de contenido
+async function bajar(url) {
+  const res = await axios.get(url, {
+    responseType: 'stream', timeout: 120000, maxRedirects: 5,
+    headers: { 'User-Agent': UA, Referer: 'https://www.instagram.com/', Accept: '*/*' }
+  })
+  const mime = String(res.headers['content-type'] || '')
+  const esVideo = /video/i.test(mime) || /\.mp4(\?|$)/i.test(url)
+  const esFoto = /image/i.test(mime) || /\.(jpe?g|png|webp)(\?|$)/i.test(url)
+  if (!esVideo && !esFoto) { res.data.destroy(); throw new Error('no es foto ni video') }
+  const ruta = path.join(os.tmpdir(), `keke-ig-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${esVideo ? 'mp4' : 'jpg'}`)
+  try {
+    await new Promise((ok, fail) => {
+      const out = fs.createWriteStream(ruta)
+      res.data.pipe(out)
+      res.data.on('error', fail)
+      out.on('finish', ok)
+      out.on('error', fail)
+    })
+    if (fs.statSync(ruta).size < 2 * 1024) throw new Error('archivo vacío')
+    return { ruta, tipo: esVideo ? 'video' : 'image' }
+  } catch (e) {
+    borrar(ruta)
+    throw e
+  }
+}
+
+// ───────────── Álbum (Baileys de Fer: { album: [...] }) ─────────────
+// Si el álbum falla, manda los archivos sueltos para no perder nada.
+async function enviarAlbum(sock, from, items, quoted) {
+  const opciones = { quoted, mediaUploadTimeoutMs: 10 * 60 * 1000 }
+  const contenido = i => ({
+    [i.tipo]: { url: i.ruta },
+    ...(i.tipo === 'video' ? { mimetype: 'video/mp4' } : {}),
+    ...(i.caption ? { caption: i.caption } : {})
+  })
+  if (items.length > 1) {
+    try {
+      await sock.sendMessage(from, { album: items.map(contenido) }, opciones)
+      return
+    } catch (e) {
+      console.log(`[album] falló, mando sueltos: ${e.message}`)
+    }
+  }
+  for (const i of items) await sock.sendMessage(from, contenido(i), opciones)
+}
+
+export default {
+  name: 'instagram',
+  aliases: ['ig', 'igdl'],
+  description: 'Descarga fotos y videos de Instagram (posts, reels, carruseles)',
+  async run({ sock, from, msg, reply, text, usedPrefix: p }) {
+    const link = sacarLink(text)
+    if (!link || !esLinkIG(link)) {
+      return reply(card({
+        title: 'INSTAGRAM',
+        icon: '📸',
+        intro: 'Pásame un enlace de Instagram',
+        fields: [['Uso', `${p}ig https://www.instagram.com/reel/xxxx`, '💡']],
+        lines: ['Posts, reels y carruseles (fotos y videos)'],
+        outro: 'FOTOS Y VIDEOS'
+      }))
+    }
+
+    const archivos = []
+    try {
+      const urls = await obtenerEnlaces(link)
+      const res = await Promise.allSettled(urls.map(bajar))
+      for (const r of res) {
+        if (r.status !== 'fulfilled') continue
+        if (r.value.tipo === 'video' && fs.statSync(r.value.ruta).size / (1024 * 1024) > MAX_VIDEO_MB) { borrar(r.value.ruta); continue }
+        archivos.push(r.value)
+      }
+      if (!archivos.length) throw new Error('No pude bajar los archivos de ese post.')
+
+      const fotos = archivos.filter(a => a.tipo === 'image').length
+      const videos = archivos.length - fotos
+      const caption = card({
+        title: 'INSTAGRAM',
+        icon: '📸',
+        intro: 'Aquí tienes tu descarga',
+        fields: [
+          videos && ['Videos', String(videos), '🎬'],
+          fotos && ['Fotos', String(fotos), '🖼️']
+        ].filter(Boolean),
+        outro: 'LISTO'
+      })
+      await enviarAlbum(sock, from, archivos.map((a, i) => ({ ...a, caption: i === 0 ? caption : undefined })), msg)
+    } catch (e) {
+      console.log(`[instagram] ${e.stack || e.message}`)
+      await reply(card({
+        title: 'INSTAGRAM',
+        icon: '⚠️',
+        intro: 'No pude descargar ese enlace',
+        lines: [String(e.message).split('\n')[0].slice(0, 220)],
+        outro: 'REVISA EL ENLACE E INTENTA DE NUEVO'
+      }))
+    } finally {
+      archivos.forEach(a => borrar(a.ruta))
+    }
+  }
+}
