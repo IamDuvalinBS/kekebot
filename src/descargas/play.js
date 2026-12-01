@@ -1,0 +1,245 @@
+// .play / .mp3 / .mp3doc → YouTube a audio (mp3). Todo en este archivo: imports, funciones y comando.
+// Motores (en orden): Vreden (mp3 directo) → yt-dlp (si está instalado) → youtubei.js (audio m4a).
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import axios from 'axios'
+import { card } from '../../core/style.js'
+import { enviarProducto } from '../../core/producto.js'
+
+const execFileAsync = promisify(execFile)
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+const MAX_MIN = 60 // audios más largos que esto se rechazan
+const MAX_AUDIO_MB = 60 // por encima va como documento
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const conLimite = (promesa, ms) =>
+  Promise.race([promesa, sleep(ms).then(() => { throw new Error(`no respondió en ${ms / 1000}s`) })])
+
+// ───────────── Utilidades ─────────────
+const esLinkYoutube = s => /(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)/i.test(s)
+const idDeLink = link => link.match(/(?:v=|youtu\.be\/|shorts\/)([a-zA-Z0-9_-]{11})/)?.[1] || ''
+const textoDe = v => (v == null ? '' : typeof v === 'string' ? v : v.text ?? String(v))
+const nombreSeguro = (s, def = 'audio') =>
+  String(s || def).replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || def
+const reloj = seg => {
+  const t = Math.round(Number(seg) || 0)
+  if (!t) return 'No disponible'
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`
+}
+const borrar = ruta => { try { if (ruta) fs.unlinkSync(ruta) } catch {} }
+const tmp = ext => path.join(os.tmpdir(), `keke-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`)
+
+// ───────────── YouTube: búsqueda e info (youtubei.js) ─────────────
+let clientePromise
+function obtenerCliente() {
+  clientePromise ??= (async () => {
+    const { Innertube, Platform } = await import('youtubei.js')
+    Platform.shim.eval = async (data, env) => {
+      const props = []
+      if (env.n) props.push(`n: exportedVars.nFunction("${env.n}")`)
+      if (env.sig) props.push(`sig: exportedVars.sigFunction("${env.sig}")`)
+      return new Function(`${data.output}\nreturn { ${props.join(', ')} }`)()
+    }
+    return Innertube.create()
+  })().catch(e => { clientePromise = null; throw e })
+  return clientePromise
+}
+
+async function buscarVideo(consulta) {
+  if (esLinkYoutube(consulta)) {
+    const id = idDeLink(consulta)
+    const url = `https://www.youtube.com/watch?v=${id}`
+    const { data } = await axios.get('https://www.youtube.com/oembed', {
+      params: { url, format: 'json' }, headers: { 'User-Agent': UA }, timeout: 15000
+    })
+    let duracion = 0
+    try { // la duración es opcional (solo sirve para el límite y la tarjeta)
+      const yt = await obtenerCliente()
+      for (const client of ['TV', 'WEB_EMBEDDED', 'MWEB']) {
+        try {
+          const info = await conLimite(yt.getBasicInfo(id, { client }), 8000)
+          if (info?.basic_info?.duration) { duracion = info.basic_info.duration; break }
+        } catch {}
+      }
+    } catch {}
+    return { id, url, titulo: data?.title || 'Sin título', canal: data?.author_name || 'Desconocido', duracion }
+  }
+  const yt = await obtenerCliente()
+  const res = await yt.search(consulta, { type: 'video' })
+  const videos = res.videos ?? (res.results || []).filter(r => r.type === 'Video')
+  const v = videos[0]
+  if (!v?.id) throw new Error('No encontré ningún video con esa búsqueda.')
+  return {
+    id: v.id,
+    url: `https://www.youtube.com/watch?v=${v.id}`,
+    titulo: textoDe(v.title) || 'Sin título',
+    canal: v.author?.name || 'Desconocido',
+    duracion: Number(v.duration?.seconds) || 0
+  }
+}
+
+// ───────────── Descarga de archivos a disco (no usa RAM) ─────────────
+async function bajarATemporal(url, ext, headers = {}) {
+  const ruta = tmp(ext)
+  try {
+    const res = await axios.get(url, { responseType: 'stream', timeout: 120000, headers: { 'User-Agent': UA, ...headers } })
+    await new Promise((ok, fail) => {
+      const out = fs.createWriteStream(ruta)
+      res.data.pipe(out)
+      res.data.on('error', fail)
+      out.on('finish', ok)
+      out.on('error', fail)
+    })
+    return ruta
+  } catch (e) {
+    borrar(ruta)
+    throw e
+  }
+}
+
+// ───────────── Motores de audio ─────────────
+async function audioVreden(link) {
+  const { ytmp3 } = await import('@vreden/youtube_scraper')
+  const d = await conLimite(ytmp3(link), 30000)
+  const url = d?.status && d?.download?.url
+  if (!url) throw new Error('Vreden no devolvió enlace')
+  const ruta = await bajarATemporal(url, 'mp3')
+  if (fs.statSync(ruta).size < 10 * 1024) { borrar(ruta); throw new Error('archivo vacío') }
+  return { ruta, ext: 'mp3', mime: 'audio/mpeg' }
+}
+
+async function audioYtdlp(link) {
+  const base = `keke-ytdlp-${Date.now()}`
+  try {
+    await execFileAsync('yt-dlp', [
+      '--quiet', '--no-warnings', '--no-playlist', '--js-runtimes', 'node',
+      '-f', 'ba[ext=m4a]/ba', '-o', path.join(os.tmpdir(), `${base}.%(ext)s`), link
+    ], { timeout: 180000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 })
+  } catch (e) {
+    throw new Error(e.code === 'ENOENT' ? 'yt-dlp no instalado' : `yt-dlp falló: ${String(e.stderr || e.message).trim().split('\n').pop()}`)
+  }
+  const archivo = fs.readdirSync(os.tmpdir()).find(n => n.startsWith(base))
+  if (!archivo) throw new Error('yt-dlp no generó archivo')
+  const ext = path.extname(archivo).slice(1) || 'm4a'
+  return { ruta: path.join(os.tmpdir(), archivo), ext, mime: ext === 'mp3' ? 'audio/mpeg' : 'audio/mp4' }
+}
+
+async function audioLocal(link) {
+  const yt = await obtenerCliente()
+  const id = idDeLink(link)
+  let ultimo = new Error('sin formatos de audio')
+  for (const client of ['TV', 'WEB_EMBEDDED', 'MWEB', 'WEB']) {
+    try {
+      const info = await yt.getInfo(id, { client })
+      const audios = (info.streaming_data?.adaptive_formats || [])
+        .filter(f => f.has_audio && !f.has_video && /audio\/mp4/i.test(f.mime_type || ''))
+        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
+      for (const f of audios) {
+        try {
+          const url = f.url ?? (await f.decipher(yt.session.player))
+          return { ruta: await bajarATemporal(url, 'm4a'), ext: 'm4a', mime: 'audio/mp4' }
+        } catch (e) { ultimo = e }
+      }
+    } catch (e) { ultimo = e }
+  }
+  throw ultimo
+}
+
+async function descargarAudio(link) {
+  const motores = [['Vreden', audioVreden], ['yt-dlp', audioYtdlp], ['local', audioLocal]]
+  const fallos = []
+  for (const [nombre, fn] of motores) {
+    try {
+      return await fn(link)
+    } catch (e) {
+      fallos.push(`${nombre}: ${String(e.message).split('\n')[0]}`)
+      console.log(`[play] ${nombre} falló: ${String(e.message).split('\n')[0]}`)
+    }
+  }
+  throw new Error(`Ningún servicio de descarga respondió. Intenta de nuevo en unos minutos.\n${fallos.join(' | ')}`)
+}
+
+// ───────────── Envío ─────────────
+async function enviarTarjeta(sock, from, msg, sender, info, comoDoc) {
+  const texto = card({
+    title: comoDoc ? 'MP3 DOC' : 'PLAY',
+    icon: '🎵',
+    intro: 'Descargando tu audio...',
+    fields: [
+      ['Título', info.titulo, '💭'],
+      ['Duración', reloj(info.duracion), '⏳'],
+      ['Canal', info.canal, '📚']
+    ],
+    lines: [`🔗 ${info.url}`],
+    outro: 'UN MOMENTITO'
+  })
+  try {
+    const { data } = await axios.get(`https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`, {
+      responseType: 'arraybuffer', timeout: 15000, headers: { 'User-Agent': UA }
+    })
+    const imagen = Buffer.from(data)
+    const titulo = `${comoDoc ? 'MP3 DOC' : 'PLAY'} 🎵`
+    if (await enviarProducto(sock, from, { imagen, titulo, descripcion: info.titulo.slice(0, 60), texto, mentions: [sender], quoted: msg })) return
+    await sock.sendMessage(from, { image: imagen, caption: texto, mentions: [sender] }, { quoted: msg })
+  } catch {
+    await sock.sendMessage(from, { text: texto, mentions: [sender] }, { quoted: msg })
+  }
+}
+
+export default {
+  name: 'play',
+  aliases: ['mp3', 'mp3doc'],
+  description: 'Descarga el audio de YouTube (.mp3doc lo manda como documento)',
+  async run({ sock, from, msg, reply, sender, text, command, usedPrefix: p }) {
+    const comoDoc = command === 'mp3doc'
+
+    if (!text) {
+      return reply(card({
+        title: 'PLAY',
+        icon: '🎵',
+        intro: 'Dime qué canción quieres',
+        fields: [
+          ['Audio', `${p}play <nombre o enlace>`, '🎧'],
+          ['Documento', `${p}mp3doc <nombre o enlace>`, '📄']
+        ],
+        outro: 'MÚSICA PARA TODOS'
+      }))
+    }
+
+    let ruta
+    try {
+      const info = await buscarVideo(text)
+      if (info.duracion && info.duracion > MAX_MIN * 60) {
+        return reply(card({ title: 'PLAY', icon: '⚠️', intro: `Ese video dura más de ${MAX_MIN} minutos`, outro: 'PRUEBA CON UNO MÁS CORTO' }))
+      }
+
+      await enviarTarjeta(sock, from, msg, sender, info, comoDoc)
+
+      const audio = await descargarAudio(info.url)
+      ruta = audio.ruta
+      const pesoMB = fs.statSync(ruta).size / (1024 * 1024)
+      const fileName = `${nombreSeguro(info.titulo)}.${audio.ext}`
+      const opciones = { quoted: msg, mediaUploadTimeoutMs: 10 * 60 * 1000 }
+
+      if (comoDoc || pesoMB > MAX_AUDIO_MB) {
+        await sock.sendMessage(from, { document: { url: ruta }, mimetype: audio.mime, fileName }, opciones)
+      } else {
+        await sock.sendMessage(from, { audio: { url: ruta }, mimetype: audio.mime, ptt: false, fileName }, opciones)
+      }
+    } catch (e) {
+      console.log(`[play] ${e.stack || e.message}`)
+      await reply(card({
+        title: 'PLAY',
+        icon: '⚠️',
+        intro: 'No pude descargar el audio',
+        lines: [String(e.message).split('\n')[0].slice(0, 200)],
+        outro: 'INTENTA DE NUEVO'
+      }))
+    } finally {
+      borrar(ruta)
+    }
+  }
+}
