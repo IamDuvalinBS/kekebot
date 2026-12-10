@@ -12,6 +12,8 @@ services:
         sync: false
       - key: OWNERS
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
       - key: DB_NAME
         value: kekebot
       - key: BOT_TZ

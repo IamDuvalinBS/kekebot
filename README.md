@@ -18,6 +18,7 @@ keke/
    ├─ casino/    penal, bj, coinflip
    ├─ gacha/     rw, rk, c, harem, kekes, bomkes, yanderandom (owner)
    ├─ perfil/    perfil, setbio, setpfp, cumple, marry, divorce
+   ├─ ia/        ia (conversación con Gemini + comando .ia on/off)
    └─ admin/     keke, kick/ban, unban, mute, unmute, close, open, warn, unwarn, warns
 ```
 
@@ -40,6 +41,14 @@ keke/
 | `.setpfp` | pfp, setfoto, setgif | Foto/gif/video (≤15 s, ≤8 MB) en el pie del archivo o respondiéndolo. `.setpfp borrar` |
 
 **Admins:** `.keke on/off`, `.kick`/`.ban`, `.unban`, `.mute`/`.unmute`, `.close`, `.open`, `.warn`/`.unwarn`/`.warns` (3 warns = expulsión). El bot debe ser admin para expulsar, silenciar y abrir/cerrar.
+
+## IA conversacional 🧠 (`src/ia/ia.js`, un solo archivo)
+Keke conversa con Gemini y conoce todos sus comandos (el prompt se arma solo desde los plugins cargados).
+- **Activar:** pon `GEMINI_API_KEY` (clave de Google AI Studio) en las variables de entorno o en `core/config.js`. Sin clave, la IA queda apagada. `GEMINI_MODEL` es opcional (si no, elige un flash solo).
+- **Cuándo responde:** por privado a cualquier mensaje sin comando; en grupos cuando dicen "keke" (no "kekes"), la mencionan, o responden a un mensaje suyo de IA. Los audios se transcriben solo si le hablan a ella (máx. 90 s).
+- **Datos reales:** sabe cuánto tiene el usuario (mano, banco, tickets, anillos) y puede resumir el chat (memoria de 7 h en RAM). No ejecuta comandos ni da dinero: indica qué comando usar.
+- **Moderación:** insultos o contenido sexual = advertencia; a las 3 se le bloquea la IA a esa persona (el resto del bot sigue). El owner la perdona con `.ia perdonar @user`.
+- **Admins:** `.ia on` / `.ia off` (por grupo) y `.ia reset` (olvida el chat). Sin stickers.
 
 ## Gacha
 `.rw` y `.rk` tienen cooldown de **20 min** por usuario (cada uno el suyo). Cada tirada tiene 1% de dar un ticket 🎟️ (`TICKET_CHANCE` en `core/gacha.js`).
@@ -98,14 +107,3 @@ En `core/config.js` → `PREFIXES` (por defecto `. ! # / $`).
 ## Menú con foto y botones
 - Foto: `photo/menu.jpg`. Botones: `LINKS` en `core/config.js`.
 - Baileys se importa solo desde `core/baileys.js`.
-
-## Descargas (`src/descargas/`)
-Cada archivo trae sus imports, sus funciones y su comando (nada de motores aparte).
-| Comando | Variantes | Qué hace |
-|---|---|---|
-| `.play <nombre/enlace>` | mp3, mp3doc | Audio de YouTube. `.mp3doc` lo manda como documento |
-| `.video <nombre/enlace>` | mp4, mp4doc | Video de YouTube (máx. 30 min). `.mp4doc` lo manda como documento |
-| `.tiktok <enlace>` | tt | Video o fotos de TikTok sin marca de agua |
-
-Motores de YouTube: Vreden → yt-dlp (opcional, si lo instalas) → youtubei.js. TikTok: tikwm → btch-downloader.
-Tras agregar estos comandos corre `npm install` (nuevas dependencias: axios, youtubei.js, @vreden/youtube_scraper, btch-downloader).
