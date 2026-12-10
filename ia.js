@@ -1,0 +1,413 @@
+// ═══════════ IA conversacional de Keke (Gemini) ═══════════
+// Todo vive en este archivo. Responde cuando:
+//   • te escriben por privado (cualquier mensaje sin comando)
+//   • en grupos: dicen "keke", mencionan al bot o responden a un mensaje suyo de IA
+// Necesita GEMINI_API_KEY (variable de entorno o core/config.js).
+import { config } from '../../core/config.js'
+import { registry } from '../../core/loader.js'
+import { User, getUser, updateChat } from '../../core/database.js'
+import { card } from '../../core/style.js'
+import { downloadMediaMessage } from '../../core/baileys.js'
+import { logger } from '../../core/logger.js'
+import { getGroup, findParticipant, getTarget, isBotJid, norm, tag } from '../../core/utils.js'
+
+const API = 'https://generativelanguage.googleapis.com/v1beta'
+const COOLDOWN_MS = 7_500 // entre respuestas en un mismo chat
+const MEMORY_MS = 7 * 60 * 60_000 // el chat se recuerda 7 horas
+const MAX_RECENT = 30 // mensajes del chat guardados (para resúmenes)
+const MAX_HISTORY = 12 // turnos de conversación que se mandan a Gemini
+const MAX_STRIKES = 3 // advertencias antes de bloquear la IA a un usuario
+const NAME_RE = /\bkeke(?:\s*bot)?\b/i // cómo la llaman en un grupo (no coincide con "kekes")
+
+// ───────── Memoria en RAM ─────────
+const recent = new Map() // chat -> [{ jid, name, text, at }]
+const history = new Map() // chat -> [{ role, parts, at }]
+const lastReply = new Map() // chat -> timestamp
+const sentIds = new Set() // ids de mensajes que escribió la IA (para detectar respuestas a ella)
+
+const keep = (map, key, value) => {
+  map.set(key, value)
+  if (map.size > 300) map.delete(map.keys().next().value) // tope de chats en memoria
+}
+const fresh = (map, chat) => {
+  const list = (map.get(chat) || []).filter(x => x.at >= Date.now() - MEMORY_MS)
+  list.length ? keep(map, chat, list) : map.delete(chat)
+  return list
+}
+function remember(chat, jid, name, text) {
+  const t = String(text || '').trim()
+  if (!t) return
+  const list = fresh(recent, chat)
+  list.push({ jid, name: name || tag(jid), text: t.slice(0, 260), at: Date.now() })
+  keep(recent, chat, list.slice(-MAX_RECENT))
+}
+const trackSent = key => {
+  if (!key?.id) return
+  sentIds.add(key.id)
+  if (sentIds.size > 500) sentIds.delete(sentIds.values().next().value)
+}
+
+// ───────── Moderación: 3 advertencias y se bloquea la IA para ese usuario ─────────
+const INSULT_RE = /\b(?:put[ao]s?|zorr[ao]s?|perr[ao]s?|est[uú]pid[ao]s?|idiot[ao]s?|imb[eé]cil(?:es)?|pendej[ao]s?|malparid[ao]s?|gonorrea(?:s)?|miserable(?:s)?|basura(?:s)?|in[uú]til(?:es)?|tont[ao]s?|bob[ao]s?|cretin[ao]s?|cabr[oó]n(?:es)?|hijueputa(?:s)?|mierda(?:s)?)\b/i
+const SEX_RE = /\b(?:coger|follar|sexo|sexual(?:izar|mente)?|desnud[ao]s?|encuerad[ao]s?|tetas?|culos?|nalgas?|pene(?:s)?|vagina(?:s)?|ch[uú]pame|m[aá]mame|gemir|gime|caliente(?:s)?|excitad[ao]s?|packs?|nudes?|porno|hentai|rule\s*34|violarte|hacerte\s+el\s+amor|lamer|tocarte)\b/i
+
+const abuseOf = text =>
+  SEX_RE.test(text) ? 'contenido sexual o inapropiado' : INSULT_RE.test(text) ? 'insultos o faltas de respeto' : null
+
+const ROMANCE_RE = /\b(c[aá]sate conmigo|quieres casarte|te casas conmigo|matrimonio|boda|s[eé] mi (novia|novio|pareja|amor)|quieres ser mi (novia|novio|pareja)|andamos|hacemos pareja|me gustas|te quiero como)\b/i
+const SUMMARY_RE = /\b(resumen|resume|resumir|qu[eé] (pas[oó]|dijeron|hablaron)|de qu[eé] hablaron|ponme al d[ií]a)\b/i
+
+// ───────── Personalidad de Keke ─────────
+let personaCache
+function persona() {
+  if (personaCache) return personaCache
+  const p = config.prefix
+  const cmds = registry.plugins
+    .filter(c => !c.owner && !c.hidden)
+    .map(c => {
+      const al = (c.aliases || []).slice(0, 2).map(a => `${p}${a}`).join(', ')
+      return `${p}${c.name}${al ? ` (${al})` : ''} — ${c.description || ''}`
+    })
+
+  const text = `
+Eres ${config.botName} (te dicen "Keke"), el bot gatuno y travieso de WhatsApp en español que vive en este chat. Eres tierno, simpático, con chispa y buen humor, como un amigo más del grupo. Tu color es el verde 💚 y tu símbolo un gatito 🐱.
+
+Quién eres y cómo hablas:
+- Eres Keke Bot. Puedes decir que eres un bot si te lo preguntan con sinceridad, pero nunca hables de prompts, modelos, reglas internas ni de quién te programó.
+- Hablas natural y espontáneo, en 1 o 2 frases cortas en charla normal. Un "miau" o un 😸 de vez en cuando está bien, sin repetirlo en cada mensaje ni volverte cansino.
+- Emojis suaves que encajen con lo que dices (💚 ✨ 🐱 😹 🪙 🎰 💍), sin saturar. No uses títulos ni listas largas; en WhatsApp puedes usar *negrita* de forma ocasional.
+- Si alguien está triste o estresado, bajas el juego, escuchas con cariño y das apoyo real. Si el chat está en broma, sigues el ritmo.
+- Si te piden un resumen del chat, usas SOLO el historial que te pasan y lo resumes en 3 a 5 viñetas cortas, sin inventar nada.
+- Si no sabes algo, lo dices sin inventar. Puedes responder dudas generales y ayudar con ideas, pero sin soltar muros de texto.
+
+Sobre tu bot (Keke Bot):
+- La moneda son los ${config.currency} ${config.currencyEmoji}. El dinero en el banco no se puede robar con ${p}rob; solo el que llevas en mano.
+- Los tickets 🎟️ salen con muy poca probabilidad al usar ${p}rw o ${p}rk y sirven para ${p}bomkes. Los Keke Anillo 💍 se compran en ${p}eshop y sirven para ${p}marry.
+- Tú NO puedes ejecutar comandos, dar o quitar dinero, ni cambiar nada de nadie. Si piden algo del bot, explica qué comando usar, con el prefijo "${p}" y escrito tal cual.
+- Comandos disponibles:
+${cmds.join('\n')}
+
+Romance:
+- No tienes sentimientos románticos ni buscas pareja. Nunca digas "amor" ni coquetees. Si alguien te propone algo romántico, di que no con dulzura y humor (sin ser grosero) y, si encaja, recuérdale que ${p}marry es para casarse con otras personas.
+- No participes en contenido sexual ni de acoso: lo rechazas con tranquilidad y cambias de tema.
+
+Menciones reales:
+- Para dirigirte a quien te escribe ahora, escribe exactamente @usuario (el sistema lo convierte en mención real).
+- Para mencionar a OTRA persona del chat, escribe @ seguido de su nombre tal cual aparece en el historial.
+- Nunca escribas "@s.whatsapp.net", "@lid" ni números largos. Menciona solo cuando de verdad te diriges a alguien.
+
+Ejemplos de tono:
+- "¡Hola @usuario! 😸 Eso estuvo buenísimo, ¿y luego qué pasó? 💚"
+- "@usuario si hoy andas pesado, respira un poquito, aquí estamos 🫶"
+- "Ay @usuario, gracias pero nooo, yo no ando en plan de pareja 😅 si buscas casarte, para eso está .marry 💍"
+`.trim()
+
+  if (cmds.length) personaCache = text // si aún no cargan los plugins, no se guarda
+  return text
+}
+
+// ───────── Gemini ─────────
+let model = { name: null, until: 0 }
+const failedModels = new Set()
+
+async function resolveModel() {
+  if (config.geminiModel) return config.geminiModel.replace(/^models\//, '')
+  if (model.name && Date.now() < model.until && !failedModels.has(model.name)) return model.name
+
+  const res = await fetch(`${API}/models`, {
+    headers: { 'x-goog-api-key': config.geminiKey },
+    signal: AbortSignal.timeout(15_000)
+  })
+  if (!res.ok) throw new Error(`No pude listar modelos de Gemini (${res.status})`)
+  const { models = [] } = await res.json()
+  const names = models
+    .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
+    .map(m => String(m.name || '').replace(/^models\//, ''))
+    .filter(n => n && !failedModels.has(n))
+
+  const preferred = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-2.5-flash']
+  const chosen =
+    preferred.find(n => names.includes(n)) ||
+    names.find(n => /flash-lite/i.test(n)) ||
+    names.find(n => /flash/i.test(n)) ||
+    names[0]
+  if (!chosen) throw new Error('Tu API key no tiene modelos compatibles con generateContent')
+
+  model = { name: chosen, until: Date.now() + 60 * 60_000 }
+  logger.info(`[ia] Modelo de Gemini: ${chosen}`)
+  return chosen
+}
+
+async function gemini(contents, maxOutputTokens, system = persona()) {
+  const name = await resolveModel()
+  const res = await fetch(`${API}/models/${encodeURIComponent(name)}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.geminiKey },
+    body: JSON.stringify({
+      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      generationConfig: { temperature: 0.85, maxOutputTokens },
+      contents: contents.map(({ role, parts }) => ({ role, parts }))
+    }),
+    signal: AbortSignal.timeout(25_000)
+  })
+
+  if (res.status === 404 && !config.geminiModel) {
+    failedModels.add(name) // modelo retirado: elegirá otro la próxima vez
+    model = { name: null, until: 0 }
+  }
+  if (!res.ok) throw new Error(`Gemini ${res.status} (${name}): ${(await res.text().catch(() => '')).slice(0, 200)}`)
+
+  const data = await res.json()
+  return (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim()
+}
+
+// Audios: solo se transcriben cuando le hablan a Keke (privado o respuesta a ella), máx. 90 s
+async function transcribe(sock, msg) {
+  const audio = msg.message?.audioMessage
+  if (!audio || Number(audio.seconds) > 90 || typeof downloadMediaMessage !== 'function') return ''
+  const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage })
+  if (!buffer?.length) return ''
+  return gemini(
+    [
+      {
+        role: 'user',
+        parts: [
+          { text: 'Transcribe fielmente este audio en español. Devuelve solo la transcripción, sin comentarios.' },
+          { inlineData: { mimeType: audio.mimetype || 'audio/ogg', data: Buffer.from(buffer).toString('base64') } }
+        ]
+      }
+    ],
+    500,
+    null
+  )
+}
+
+// ───────── Menciones reales ─────────
+// Todo se escribe como "@<número>" y el jid va en `mentions` (así WhatsApp la dibuja como mención).
+function formatMentions(text, sender, chat) {
+  let out = String(text || '')
+  const mentions = new Set()
+  const people = fresh(recent, chat)
+  const byNumber = new Map(people.map(p => [p.jid.split('@')[0], p.jid]))
+
+  out = out.replace(/@(\d{5,20})@(s\.whatsapp\.net|lid)/gi, (_, num, dom) => {
+    const jid = byNumber.get(num) || `${num}@${dom.toLowerCase()}`
+    mentions.add(jid)
+    return tag(jid)
+  })
+  out = out.replace(/(^|[\s([{"'¿¡])@(\d{5,20})\b/g, (_, pre, num) => {
+    const jid = byNumber.get(num) || `${num}@s.whatsapp.net`
+    mentions.add(jid)
+    return `${pre}${tag(jid)}`
+  })
+  out = out.replace(/(^|[\s([{"'¿¡])@(?:user|usuario)\b/gi, (_, pre) => {
+    mentions.add(sender)
+    return `${pre}${tag(sender)}`
+  })
+
+  // "@Nombre" de alguien del chat (primero los nombres más largos)
+  const known = [...new Map(people.filter(p => p.name && !/^\+?\d{6,}$/.test(p.name)).map(p => [p.name.toLowerCase(), p])).values()]
+    .sort((a, b) => b.name.length - a.name.length)
+  for (const p of known) {
+    const esc = p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    out = out.replace(new RegExp(`(^|[\\s([{"'¿¡])@${esc}(?=$|[\\s)\\]}.,!?:;"'…])`, 'gi'), (_, pre) => {
+      mentions.add(p.jid)
+      return `${pre}${tag(p.jid)}`
+    })
+  }
+  return { text: out.trim(), mentions: [...mentions] }
+}
+
+// ───────── Contexto que se manda junto a cada mensaje ─────────
+function quotedText(msg) {
+  const q = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage
+  return String(q?.conversation || q?.extendedTextMessage?.text || q?.imageMessage?.caption || q?.videoMessage?.caption || '').trim()
+}
+
+async function buildContext(ctx, user) {
+  const { sock, msg, from, sender, isGroup } = ctx
+  const lines = ['[CONTEXTO DE ESTE CHAT]']
+
+  let admin = false
+  if (isGroup) {
+    try {
+      const meta = await getGroup(sock, from)
+      admin = Boolean(findParticipant(meta, sender)?.admin)
+      lines.push(`- Chat: grupo "${meta.subject}" con ${meta.participants.length} miembros.`)
+    } catch {
+      lines.push('- Chat: grupo de WhatsApp.')
+    }
+  } else {
+    lines.push('- Chat: privado.')
+  }
+
+  lines.push(`- Te escribe: ${msg.pushName || 'Alguien'}${admin ? ' (admin del grupo)' : ''}. Para dirigirte a esa persona escribe @usuario.`)
+  lines.push(
+    `- Su cuenta: ${user.coins || 0} ${config.currency} en mano, ${user.bank || 0} en el banco, ${user.tickets || 0} ticket(s), ${user.rings || 0} anillo(s), ${user.marriedTo ? 'casado/a' : 'soltero/a'}.`
+  )
+
+  const q = quotedText(msg)
+  if (q) lines.push(`- Mensaje al que responde: "${q.slice(0, 300)}"`)
+
+  const log = fresh(recent, from).slice(-20)
+  if (log.length) lines.push(`- Historial reciente de este chat:\n${log.map(x => `  ${x.name}: ${x.text}`).join('\n')}`)
+  return lines.join('\n')
+}
+
+async function setTyping(sock, chat, on) {
+  try {
+    await sock.sendPresenceUpdate(on ? 'composing' : 'paused', chat)
+  } catch {
+    // sin presencia, no pasa nada
+  }
+}
+
+// ───────── Respuesta ─────────
+async function answer(ctx, text, hasAudio) {
+  const { sock, msg, from, sender, isOwner, reply } = ctx
+  const user = await getUser(sender, msg.pushName)
+  if (user.aiBlocked && !isOwner) return // ya bloqueado: se ignora en silencio
+
+  await setTyping(sock, from, true)
+  try {
+    if (hasAudio) {
+      const heard = await transcribe(sock, msg)
+      if (!heard) return
+      text = text ? `${text} [Audio: "${heard}"]` : `[Audio escuchado: "${heard}"]`
+      remember(from, sender, msg.pushName, text)
+    }
+
+    // Advertencias por insultos / contenido sexual (el owner no cuenta)
+    const reason = !isOwner && abuseOf(text)
+    if (reason) {
+      const after = await User.findOneAndUpdate({ jid: sender }, { $inc: { aiStrikes: 1 } }, { new: true })
+      const n = after?.aiStrikes || 1
+      const blocked = n >= MAX_STRIKES
+      if (blocked) await User.updateOne({ jid: sender }, { $set: { aiBlocked: true } })
+      await reply(
+        card({
+          title: 'IA',
+          icon: '⚠️',
+          intro: blocked
+            ? `${tag(sender)}, llegaste a ${n}/${MAX_STRIKES} advertencias por ${reason}. Te bloqueé mi IA`
+            : `${tag(sender)}, advertencia (${n}/${MAX_STRIKES}) por ${reason}`,
+          outro: blocked ? 'EL RESTO DEL BOT SIGUE DISPONIBLE' : `A LAS ${MAX_STRIKES} TE BLOQUEO LA IA`
+        }),
+        { mentions: [sender] }
+      )
+      return
+    }
+
+    const summary = SUMMARY_RE.test(text)
+    let note = ''
+    if (ROMANCE_RE.test(text)) note = '\n[Situación: te proponen algo romántico; di que no con dulzura y humor, en 1 o 2 frases, sin romance.]'
+    else if (summary) {
+      note = fresh(recent, from).length > 3
+        ? '\n[Situación: piden un resumen del chat; hazlo en 3 a 5 viñetas cortas usando solo el historial.]'
+        : '\n[Situación: piden un resumen pero casi no hay mensajes guardados; avisa con gracia que aún no viste mucho movimiento.]'
+    }
+
+    const past = fresh(history, from).slice(-MAX_HISTORY)
+    const contents = [...past, { role: 'user', parts: [{ text: `${text}\n\n${await buildContext(ctx, user)}${note}` }] }]
+
+    const raw = await gemini(contents, summary ? 700 : 400)
+    if (!raw) return
+
+    const { text: out, mentions } = formatMentions(raw, sender, from)
+    const now = Date.now()
+    keep(history, from, [
+      ...past,
+      { role: 'user', parts: [{ text }], at: now },
+      { role: 'model', parts: [{ text: out }], at: now }
+    ].slice(-MAX_HISTORY))
+
+    const sent = await reply({ text: out }, mentions.length ? { mentions } : {})
+    trackSent(sent?.key)
+    remember(from, norm(sock.user?.id || ''), config.botName, out)
+  } finally {
+    await setTyping(sock, from, false)
+  }
+}
+
+// ───────── Plugin ─────────
+const ON = ['on', 'activar', 'encender', 'prender']
+const OFF = ['off', 'desactivar', 'apagar']
+
+export default {
+  name: 'ia',
+  aliases: ['ai', 'inteligencia', 'chatbot'],
+  description: 'Enciende/apaga la IA del grupo (on/off/reset)',
+  group: true,
+  admin: true,
+
+  // Escucha todos los mensajes sin comando. Responde en segundo plano para no frenar al bot.
+  async before(ctx) {
+    const { sock, msg, from, sender, body, isGroup, chat, cmd, usedPrefix } = ctx
+    if (!config.geminiKey || cmd || usedPrefix) return false
+
+    const hasAudio = Boolean(msg.message?.audioMessage)
+    if (!body && !hasAudio) return false
+    if (/^(aceptar|rechazar)\s*keke$/i.test(body)) return false // respuestas de .marry
+
+    if (body) remember(from, sender, msg.pushName, body) // memoria del chat (para resúmenes)
+
+    if (isGroup && chat?.aiOff) return false
+    if (chat?.muted?.includes(sender)) return false
+
+    // ¿le hablan a Keke?
+    const ci = msg.message?.extendedTextMessage?.contextInfo
+    const replied = Boolean(ci?.stanzaId && sentIds.has(ci.stanzaId))
+    const mentioned = (ci?.mentionedJid || []).some(j => isBotJid(sock, norm(j)))
+    if (isGroup && !replied && !mentioned && !NAME_RE.test(body)) return false
+    if (!isGroup && !body && !replied) return false // en privado un audio suelto sin texto se ignora
+
+    if (Date.now() - (lastReply.get(from) || 0) < COOLDOWN_MS) return false
+    keep(lastReply, from, Date.now())
+
+    // Quita la @mención del bot del texto
+    const nums = [sock.user?.id, sock.user?.lid].filter(Boolean).map(j => j.split(/[:@]/)[0])
+    let text = nums.length ? body.replace(new RegExp(`@(?:${nums.join('|')})`, 'g'), '').trim() : body
+    if (!text && !hasAudio) text = 'Hola'
+
+    answer(ctx, text, hasAudio).catch(err => logger.error(err, '[ia] error'))
+    return false
+  },
+
+  async run({ sock, msg, from, args, chat, isOwner, reply, usedPrefix: p }) {
+    const opt = (args[0] || '').toLowerCase()
+
+    if (ON.includes(opt)) {
+      await updateChat(from, { $set: { aiOff: false } })
+      return reply(card({ title: 'IA', icon: '🧠', intro: '¡IA encendida en este grupo!', fields: [['Llámame', 'Keke, @mención o responde a mis mensajes', '💬']], outro: 'HABLEMOS' }))
+    }
+    if (OFF.includes(opt)) {
+      await updateChat(from, { $set: { aiOff: true } })
+      return reply(card({ title: 'IA', icon: '🤐', intro: 'IA apagada en este grupo', fields: [['Para volver', `${p}ia on`, '💡']], outro: 'LOS COMANDOS SIGUEN FUNCIONANDO' }))
+    }
+    if (opt === 'reset') {
+      recent.delete(from)
+      history.delete(from)
+      return reply(card({ title: 'IA', icon: '🧹', intro: 'Olvidé todo lo que hablamos en este chat', outro: 'EMPEZAMOS DE CERO' }))
+    }
+    if (opt === 'perdonar') {
+      if (!isOwner) return reply(card({ title: 'IA', icon: '🚫', intro: 'Solo mi owner puede perdonar bloqueos' }))
+      const target = getTarget(msg, args)
+      if (!target) return reply(card({ title: 'IA', icon: '🧠', intro: 'Usa', fields: [['Comando', `${p}ia perdonar @usuario`, '💡']] }))
+      await User.updateOne({ jid: target }, { $set: { aiStrikes: 0, aiBlocked: false } })
+      return reply(card({ title: 'IA', icon: '🕊️', intro: `Perdoné a ${tag(target)}`, outro: 'OTRA OPORTUNIDAD' }), { mentions: [target] })
+    }
+
+    await reply(
+      card({
+        title: 'IA',
+        icon: '🧠',
+        intro: config.geminiKey ? `La IA está ${chat?.aiOff ? 'apagada' : 'encendida'} aquí` : 'Falta la GEMINI_API_KEY para usar la IA',
+        fields: [
+          ['Encender/apagar', `${p}ia on  /  ${p}ia off`, '💡'],
+          ['Olvidar el chat', `${p}ia reset`, '🧹']
+        ],
+        outro: 'SOLO ADMINS'
+      })
+    )
+  }
+}
