@@ -17,6 +17,8 @@ const userSchema = new Schema(
     birthday: { type: String, default: '' }, // 'DD/MM'
     marriedTo: { type: String, default: null },
     marriedAt: { type: Date, default: null },
+    aiStrikes: { type: Number, default: 0 }, // advertencias de la IA
+    aiBlocked: { type: Boolean, default: false }, // IA bloqueada por abuso
     afk: {
       since: { type: Number, default: 0 },
       reason: { type: String, default: '' }
@@ -75,6 +77,7 @@ const thingImageSchema = new Schema({
 const chatSchema = new Schema({
   jid: { type: String, required: true, unique: true },
   botOff: { type: Boolean, default: false },
+  aiOff: { type: Boolean, default: false }, // IA apagada en este grupo (.ia off)
   muted: { type: [String], default: undefined },
   banned: { type: [String], default: undefined }
 })

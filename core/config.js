@@ -9,15 +9,17 @@ const DEFAULTS = {
   PAIRING_NUMBER: '', // número del bot con código de país, sin + (ej: 521234567890). Vacío = lo pregunta en consola
   OWNERS: '', // números owner separados por coma
   PREFIXES: ['.', '!', '#', '/', '$'], // el primero es el principal (se muestra en el menú)
-  BOT_TZ: 'America/Mexico_City'
+  BOT_TZ: 'America/Mexico_City',
+  GEMINI_API_KEY: '', // clave de Google AI Studio para la IA (.ia). Vacío = la IA queda apagada
+  GEMINI_MODEL: '' // opcional: fuerza un modelo (ej: gemini-2.5-flash). Vacío = elige uno solo
 }
 
 // ═════════ BOTONES DEL MENÚ (dejas vacío = ese botón no aparece) ═════════
 const LINKS = {
-  channel: 'https://whatsapp.com/channel/0029Vb92LdaCnA7rdqUbdw38', // 📢 CANAL OFICIAL
+  channel: '', // 📢 CANAL OFICIAL
   community: 'https://chat.whatsapp.com/DnWYpCBy9Eh1jTNiCSZ3LG', // 🧸 Comunidad
-  group: 'https://chat.whatsapp.com/DJO1MLxgRqpFx8N81bSbEF?s=cl&p=a&mlu=4&ilr=4', // 🌺 Grupo oficial
-  web: 'https://mamboweb.iamduvalin-43c.workers.dev?v=5' // ⚙️ Nuestra página
+  group: '', // 🌺 Grupo oficial
+  web: '' // ⚙️ Nuestra página
 }
 const SIGNATURE = '~ Team Keke 💚 ˓ˋ🐱ˊ˒' // firma que sale bajo el título del menú
 const CHANNEL_NAME = 'Keke Bot • Canal Oficial' // texto de "Reenviado de ..."
@@ -43,6 +45,8 @@ export const config = {
   mongoUri: env('MONGO_URI'),
   dbName: env('DB_NAME'),
   timezone: env('BOT_TZ'),
+  geminiKey: env('GEMINI_API_KEY').trim(),
+  geminiModel: env('GEMINI_MODEL').trim(),
   port: Number(process.env.PORT) || 3000,
   logLevel: process.env.LOG_LEVEL || 'info',
   hotReload: process.env.HOT_RELOAD === 'true'
