@@ -202,7 +202,42 @@ async function geminiOnce(contents, maxOutputTokens, system = persona()) {
 
 // ───────── Groq (API compatible con OpenAI) ─────────
 const GROQ = 'https://api.groq.com/openai/v1'
-const groqModels = () => (config.groqModel ? [config.groqModel] : ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'])
+let groqPick = { list: [], until: 0 }
+
+// Pregunta a Groq qué modelos de chat tiene tu key (cambian seguido) y los ordena por preferencia
+async function groqModels() {
+  if (config.groqModel) return [config.groqModel]
+  if (groqPick.list.length && Date.now() < groqPick.until) return groqPick.list
+
+  let res
+  try {
+    res = await fetch(`${GROQ}/models`, { headers: { Authorization: `Bearer ${config.groqKey}` }, signal: AbortSignal.timeout(15_000) })
+  } catch (err) {
+    throw new IAError(err.name === 'TimeoutError' ? 'timeout' : 'net', err.message)
+  }
+  if (!res.ok) {
+    const body = (await res.text().catch(() => '')).slice(0, 200)
+    throw new IAError(res.status === 429 ? 'quota' : [401, 403].includes(res.status) ? 'key' : 'http', `Groq no listó modelos (${res.status}): ${body}`)
+  }
+  const { data = [] } = await res.json()
+  const ids = data
+    .filter(m => m.active !== false)
+    .map(m => String(m.id || ''))
+    .filter(id => id && !/whisper|tts|guard|orpheus|playai|embed|safeguard|compound|moderation/i.test(id))
+  const preferred = [
+    'llama-3.3-70b-versatile',
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+    'llama-3.1-8b-instant',
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct'
+  ]
+  const ordered = [...preferred.filter(n => ids.includes(n)), ...ids.filter(n => !preferred.includes(n))].slice(0, 4)
+  if (!ordered.length) throw new IAError('model', 'Tu key de Groq no tiene modelos de chat disponibles')
+  groqPick = { list: ordered, until: Date.now() + 60 * 60_000 }
+  logger.info(`[ia] Modelos de Groq: ${ordered.join(', ')}`)
+  return ordered
+}
 
 async function groq(contents, maxOutputTokens, system) {
   const messages = []
@@ -212,13 +247,19 @@ async function groq(contents, maxOutputTokens, system) {
     if (content) messages.push({ role: role === 'model' ? 'assistant' : 'user', content })
   }
   let last
-  for (const name of groqModels()) {
+  for (const name of await groqModels()) {
     let res
     try {
       res = await fetch(`${GROQ}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.groqKey}` },
-        body: JSON.stringify({ model: name, messages, temperature: 0.85, max_tokens: maxOutputTokens }),
+        body: JSON.stringify({
+          model: name,
+          messages,
+          temperature: 0.85,
+          max_tokens: maxOutputTokens,
+          ...(/gpt-oss/i.test(name) ? { reasoning_effort: 'low' } : {}) // que el razonamiento no gaste todos los tokens
+        }),
         signal: AbortSignal.timeout(25_000)
       })
     } catch (err) {
@@ -234,7 +275,7 @@ async function groq(contents, maxOutputTokens, system) {
     }
     const data = await res.json()
     const choice = data?.choices?.[0]
-    const out = String(choice?.message?.content || '').trim()
+    const out = String(choice?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
     if (!out) throw new IAError('empty', choice?.finish_reason || 'sin texto')
     return out
   }
