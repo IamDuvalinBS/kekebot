@@ -2,10 +2,14 @@ services:
   - type: web
     name: keke-bot
     runtime: node
-    buildCommand: npm install
-    startCommand: npm start
-    healthCheckPath: /
+    plan: free
+    buildCommand: npm install --omit=dev --no-audit --no-fund
+    startCommand: node --max-old-space-size=384 index.js
+    healthCheckPath: /health
+    autoDeploy: true
     envVars:
+      - key: NODE_VERSION
+        value: 22
       - key: MONGO_URI
         sync: false
       - key: PAIRING_NUMBER
@@ -18,5 +22,5 @@ services:
         value: kekebot
       - key: BOT_TZ
         value: America/Mexico_City
-      - key: PREFIX
-        value: "."
+      - key: BOT_PREFIX
+        value: ". ! # / $"

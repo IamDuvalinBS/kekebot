@@ -42,7 +42,7 @@ keke/
 
 **Admins:** `.keke on/off`, `.kick`/`.ban`, `.unban`, `.mute`/`.unmute`, `.close`, `.open`, `.warn`/`.unwarn`/`.warns` (3 warns = expulsión). El bot debe ser admin para expulsar, silenciar y abrir/cerrar.
 
-## IA conversacional 🧠 (`src/ia/ia.js`, un solo archivo)
+## IA conversacional 🧠 (`src/ia/a.js`, un solo archivo)
 Keke conversa con Gemini y conoce todos sus comandos (el prompt se arma solo desde los plugins cargados).
 - **Activar:** pon `GEMINI_API_KEY` (clave de Google AI Studio) en las variables de entorno o en `core/config.js`. Sin clave, la IA queda apagada. `GEMINI_MODEL` es opcional (si no, elige un flash solo).
 - **Cuándo responde:** por privado a cualquier mensaje sin comando; en grupos cuando dicen "keke" (no "kekes"), la mencionan, o responden a un mensaje suyo de IA. Los audios se transcriben solo si le hablan a ella (máx. 90 s).
@@ -72,16 +72,26 @@ Los trabajos y crímenes son listas `[frase, mínimo, máximo]` al inicio de `wo
 ```bash
 pkg update && pkg upgrade -y
 pkg install nodejs-lts git -y
-cd keke && npm install
-nano core/config.js   # PAIRING_NUMBER y OWNERS (opcional: se pregunta al iniciar)
-npm start
+pkg install ffmpeg -y        # opcional: descargas de video
+cd kekebot-main && npm install
+cp .env.example .env && nano .env   # MONGO_URI, PAIRING_NUMBER, OWNERS, GEMINI_API_KEY
+npm run termux               # = bash start-termux.sh (wake-lock + reinicio automático)
 ```
 Sale un código en consola → WhatsApp > Dispositivos vinculados > Vincular con número.
+`MAX_RAM_MB=256 npm run termux` baja el tope de memoria de Node si tu teléfono va justo.
 
 ## Render
-Build: `npm install` · Start: `npm start`
-Los datos ya están en core/config.js. Usa un repositorio PRIVADO en GitHub.
-En Mongo Atlas: Network Access → 0.0.0.0/0.
+Build: `npm install --omit=dev` · Start: `node index.js` · Health check: `/health` (ya está en `render.yaml`).
+Variables: `MONGO_URI`, `PAIRING_NUMBER`, `OWNERS`, `GEMINI_API_KEY` (las demás ya vienen en el yaml).
+En Mongo Atlas: Network Access → 0.0.0.0/0. El plan gratis se duerme a los 15 min; el bot se hace ping solo cada 10 min usando `RENDER_EXTERNAL_URL`.
+⚠️ No corras Termux y Render a la vez con la misma sesión: WhatsApp expulsa a una (error 440) y esa instancia se apaga sola.
+Las claves pueden ir en `core/config.js` (repo PRIVADO) o en `.env` / variables de Render, que tienen prioridad.
+
+## Cambios recientes
+- `.ping` mide la latencia real (ida y vuelta con WhatsApp + MongoDB), uptime y RAM.
+- La IA ahora responde en el chat cuando falla (key inválida, cuota, timeout, modelo caído…); el owner además ve el detalle técnico. Se corrigió que los modelos 2.5 devolvían respuesta vacía por gastar los tokens "pensando".
+- Sesión de WhatsApp en Mongo con caché + escritura en bloque; menos RAM y menos datos (sin sincronizar historial).
+- Cierre limpio con SIGTERM/SIGINT y detección de sesión duplicada.
 
 ## Crear un comando
 `src/<categoria>/<nombre>.js`

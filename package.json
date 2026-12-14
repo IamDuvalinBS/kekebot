@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "HOT_RELOAD=true node index.js"
+    "dev": "HOT_RELOAD=true node index.js",
+    "termux": "bash start-termux.sh"
   },
   "engines": {
     "node": ">=18"
