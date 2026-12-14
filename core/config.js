@@ -1,10 +1,16 @@
 import 'dotenv/config'
 
+// ═════════ MONGODB (edita aquí) ═════════
+// Estos datos YA NO se leen del .env ni de variables de entorno: solo de este archivo.
+// (Repo PRIVADO, porque aquí va la contraseña.) La contraseña se codifica sola, puede tener símbolos.
+const MONGO_USER = 'TU_USUARIO'
+const MONGO_PASS = 'TU_CONTRASEÑA'
+const MONGO_HOST = 'cluster0.xxxxx.mongodb.net' // el host de tu cluster de Atlas
+const MONGO_URI = `mongodb+srv://${encodeURIComponent(MONGO_USER)}:${encodeURIComponent(MONGO_PASS)}@${MONGO_HOST}/?retryWrites=true&w=majority`
+
 // ═════════ AJUSTES PRINCIPALES (edita aquí) ═════════
-// Si existe una variable de entorno con el mismo nombre, esa tiene prioridad.
+// Si existe una variable de entorno con el mismo nombre, esa tiene prioridad (menos MONGO_URI).
 const DEFAULTS = {
-  MONGO_URI:
-    '',
   DB_NAME: 'kekebot',
   PAIRING_NUMBER: '', // número del bot con código de país, sin + (ej: 521234567890). Vacío = lo pregunta en consola
   OWNERS: '', // números owner separados por coma
@@ -18,8 +24,8 @@ const DEFAULTS = {
 
 // ═════════ BOTONES DEL MENÚ (dejas vacío = ese botón no aparece) ═════════
 const LINKS = {
-  channel: '', // 📢 CANAL OFICIAL
-  community: 'https://chat.whatsapp.com/DnWYpCBy9Eh1jTNiCSZ3LG', // 🧸 Comunidad
+  channel: 'https://whatsapp.com/channel/0029VbEYaIq5vKAGf9npnX2J', // 📢 CANAL OFICIAL
+  community: 'https://chat.whatsapp.com/HRbT0RRDwZu1bgVAWGoBkD', // 🧸 Comunidad
   group: '', // 🌺 Grupo oficial
   web: '' // ⚙️ Nuestra página
 }
@@ -44,7 +50,7 @@ export const config = {
   prefixes: [...prefixList].sort((a, b) => b.length - a.length),
   owners: env('OWNERS').split(',').map(n => n.trim()).filter(Boolean),
   pairingNumber: env('PAIRING_NUMBER').replace(/\D/g, ''),
-  mongoUri: env('MONGO_URI'),
+  mongoUri: MONGO_URI, // fija: ignora .env y variables de entorno
   dbName: env('DB_NAME'),
   timezone: env('BOT_TZ'),
   geminiKey: env('GEMINI_API_KEY').trim(),
