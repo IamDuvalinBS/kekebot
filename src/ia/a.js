@@ -426,4 +426,56 @@ export default {
     if (Date.now() - (lastReply.get(from) || 0) < COOLDOWN_MS) return false
     keep(lastReply, from, Date.now())
 
- 
+    // Quita la @mención del bot del texto
+    const nums = [sock.user?.id, sock.user?.lid].filter(Boolean).map(j => j.split(/[:@]/)[0])
+    let text = nums.length ? body.replace(new RegExp(`@(?:${nums.join('|')})`, 'g'), '').trim() : body
+    if (!text && !hasAudio) text = 'Hola'
+
+    answer(ctx, text, hasAudio).catch(async err => {
+      logger.error(`[ia] ${err.message}`)
+      const kind = err instanceof IAError ? err.kind : 'http'
+      let msgOut = FRIENDLY[kind] || FRIENDLY.http
+      if (ctx.isOwner) msgOut += `\n\n🛠️ _${String(err.message).slice(0, 220)}_` // detalle solo para el owner
+      await ctx.reply({ text: msgOut }).catch(() => {})
+    })
+    return false
+  },
+
+  async run({ sock, msg, from, args, chat, isOwner, reply, usedPrefix: p }) {
+    const opt = (args[0] || '').toLowerCase()
+
+    if (ON.includes(opt)) {
+      await updateChat(from, { $set: { aiOff: false } })
+      return reply(card({ title: 'IA', icon: '🧠', intro: '¡IA encendida en este grupo!', fields: [['Llámame', 'Keke, @mención o responde a mis mensajes', '💬']], outro: 'HABLEMOS' }))
+    }
+    if (OFF.includes(opt)) {
+      await updateChat(from, { $set: { aiOff: true } })
+      return reply(card({ title: 'IA', icon: '🤐', intro: 'IA apagada en este grupo', fields: [['Para volver', `${p}ia on`, '💡']], outro: 'LOS COMANDOS SIGUEN FUNCIONANDO' }))
+    }
+    if (opt === 'reset') {
+      recent.delete(from)
+      history.delete(from)
+      return reply(card({ title: 'IA', icon: '🧹', intro: 'Olvidé todo lo que hablamos en este chat', outro: 'EMPEZAMOS DE CERO' }))
+    }
+    if (opt === 'perdonar') {
+      if (!isOwner) return reply(card({ title: 'IA', icon: '🚫', intro: 'Solo mi owner puede perdonar bloqueos' }))
+      const target = getTarget(msg, args)
+      if (!target) return reply(card({ title: 'IA', icon: '🧠', intro: 'Usa', fields: [['Comando', `${p}ia perdonar @usuario`, '💡']] }))
+      await User.updateOne({ jid: target }, { $set: { aiStrikes: 0, aiBlocked: false } })
+      return reply(card({ title: 'IA', icon: '🕊️', intro: `Perdoné a ${tag(target)}`, outro: 'OTRA OPORTUNIDAD' }), { mentions: [target] })
+    }
+
+    await reply(
+      card({
+        title: 'IA',
+        icon: '🧠',
+        intro: config.geminiKey ? `La IA está ${chat?.aiOff ? 'apagada' : 'encendida'} aquí` : 'Falta la GEMINI_API_KEY para usar la IA',
+        fields: [
+          ['Encender/apagar', `${p}ia on  /  ${p}ia off`, '💡'],
+          ['Olvidar el chat', `${p}ia reset`, '🧹']
+        ],
+        outro: 'SOLO ADMINS'
+      })
+    )
+  }
+}
