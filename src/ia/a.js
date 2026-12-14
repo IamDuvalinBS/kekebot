@@ -107,6 +107,13 @@ Ejemplos de tono:
 }
 
 // ───────── Gemini ─────────
+class IAError extends Error {
+  constructor(kind, detail) {
+    super(`${kind}: ${detail}`)
+    this.kind = kind // key | quota | model | timeout | blocked | empty | net | http
+  }
+}
+
 let model = { name: null, until: 0 }
 const failedModels = new Set()
 
@@ -114,11 +121,19 @@ async function resolveModel() {
   if (config.geminiModel) return config.geminiModel.replace(/^models\//, '')
   if (model.name && Date.now() < model.until && !failedModels.has(model.name)) return model.name
 
-  const res = await fetch(`${API}/models`, {
-    headers: { 'x-goog-api-key': config.geminiKey },
-    signal: AbortSignal.timeout(15_000)
-  })
-  if (!res.ok) throw new Error(`No pude listar modelos de Gemini (${res.status})`)
+  let res
+  try {
+    res = await fetch(`${API}/models`, {
+      headers: { 'x-goog-api-key': config.geminiKey },
+      signal: AbortSignal.timeout(15_000)
+    })
+  } catch (err) {
+    throw new IAError(err.name === 'TimeoutError' ? 'timeout' : 'net', err.message)
+  }
+  if (!res.ok) {
+    const body = (await res.text().catch(() => '')).slice(0, 200)
+    throw new IAError(res.status === 429 ? 'quota' : [400, 401, 403].includes(res.status) ? 'key' : 'http', `No pude listar modelos (${res.status}): ${body}`)
+  }
   const { models = [] } = await res.json()
   const names = models
     .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
@@ -138,27 +153,60 @@ async function resolveModel() {
   return chosen
 }
 
+// Los modelos 2.5 "piensan" y ese razonamiento gasta maxOutputTokens: la respuesta salía vacía.
+const noThinking = name => (/gemini-2\.5-(flash|flash-lite)/i.test(name) ? { thinkingConfig: { thinkingBudget: 0 } } : {})
+
 async function gemini(contents, maxOutputTokens, system = persona()) {
   const name = await resolveModel()
-  const res = await fetch(`${API}/models/${encodeURIComponent(name)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.geminiKey },
-    body: JSON.stringify({
-      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-      generationConfig: { temperature: 0.85, maxOutputTokens },
-      contents: contents.map(({ role, parts }) => ({ role, parts }))
-    }),
-    signal: AbortSignal.timeout(25_000)
-  })
+  const send = withThinking =>
+    fetch(`${API}/models/${encodeURIComponent(name)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.geminiKey },
+      body: JSON.stringify({
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        generationConfig: { temperature: 0.85, maxOutputTokens, ...(withThinking ? noThinking(name) : {}) },
+        contents: contents.map(({ role, parts }) => ({ role, parts }))
+      }),
+      signal: AbortSignal.timeout(25_000)
+    })
 
-  if (res.status === 404 && !config.geminiModel) {
-    failedModels.add(name) // modelo retirado: elegirá otro la próxima vez
-    model = { name: null, until: 0 }
+  let res
+  try {
+    res = await send(true)
+    if (res.status === 400 && Object.keys(noThinking(name)).length) res = await send(false)
+  } catch (err) {
+    throw new IAError(err.name === 'TimeoutError' ? 'timeout' : 'net', err.message)
   }
-  if (!res.ok) throw new Error(`Gemini ${res.status} (${name}): ${(await res.text().catch(() => '')).slice(0, 200)}`)
+
+  if (!res.ok) {
+    const body = (await res.text().catch(() => '')).slice(0, 300)
+    if (res.status === 404 && !config.geminiModel) {
+      failedModels.add(name) // modelo retirado: elegirá otro la próxima vez
+      model = { name: null, until: 0 }
+      throw new IAError('model', `${name} no existe (${body})`)
+    }
+    const kind = res.status === 429 ? 'quota' : [400, 401, 403].includes(res.status) && /API key|PERMISSION|UNAUTHENTICATED|expired|invalid/i.test(body) ? 'key' : 'http'
+    throw new IAError(kind, `Gemini ${res.status} (${name}): ${body}`)
+  }
 
   const data = await res.json()
-  return (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim()
+  if (data?.promptFeedback?.blockReason) throw new IAError('blocked', data.promptFeedback.blockReason)
+  const cand = data?.candidates?.[0]
+  const out = (cand?.content?.parts || []).map(p => p.text || '').join('').trim()
+  if (!out) throw new IAError(cand?.finishReason === 'SAFETY' ? 'blocked' : 'empty', cand?.finishReason || 'sin texto')
+  return out
+}
+
+// Mensaje claro para el chat (el detalle técnico solo lo ve el owner y la consola)
+const FRIENDLY = {
+  key: 'Mi API key de Gemini no sirve (inválida, vencida o sin permisos). Avísale a mi owner 🔑',
+  quota: 'Ya gasté mi cuota de IA por ahora 😵 Intenta de nuevo en un ratito',
+  model: 'Se me cayó el modelo de IA. Prueba otra vez en un momento 🔧',
+  timeout: 'Gemini tardó demasiado en responder ⏳ Intenta otra vez',
+  net: 'No pude conectarme con Gemini 📡 Intenta otra vez',
+  blocked: 'No puedo responder eso 🙈 Pregúntame otra cosa',
+  empty: 'Me quedé en blanco 😅 ¿me lo repites?',
+  http: 'La IA tuvo un problema inesperado 😿 Intenta otra vez'
 }
 
 // Audios: solo se transcriben cuando le hablan a Keke (privado o respuesta a ella), máx. 90 s
@@ -271,8 +319,8 @@ async function answer(ctx, text, hasAudio) {
   await setTyping(sock, from, true)
   try {
     if (hasAudio) {
-      const heard = await transcribe(sock, msg)
-      if (!heard) return
+      const heard = await transcribe(sock, msg).catch(() => '')
+      if (!heard) return reply({ text: 'No pude entender ese audio 🎧 ¿me lo escribes?' })
       text = text ? `${text} [Audio: "${heard}"]` : `[Audio escuchado: "${heard}"]`
       remember(from, sender, msg.pushName, text)
     }
@@ -310,8 +358,7 @@ async function answer(ctx, text, hasAudio) {
     const past = fresh(history, from).slice(-MAX_HISTORY)
     const contents = [...past, { role: 'user', parts: [{ text: `${text}\n\n${await buildContext(ctx, user)}${note}` }] }]
 
-    const raw = await gemini(contents, summary ? 700 : 400)
-    if (!raw) return
+    const raw = await gemini(contents, summary ? 900 : 600)
 
     const { text: out, mentions } = formatMentions(raw, sender, from)
     const now = Date.now()
@@ -369,7 +416,13 @@ export default {
     let text = nums.length ? body.replace(new RegExp(`@(?:${nums.join('|')})`, 'g'), '').trim() : body
     if (!text && !hasAudio) text = 'Hola'
 
-    answer(ctx, text, hasAudio).catch(err => logger.error(err, '[ia] error'))
+    answer(ctx, text, hasAudio).catch(async err => {
+      logger.error(`[ia] ${err.message}`)
+      const kind = err instanceof IAError ? err.kind : 'http'
+      let msgOut = FRIENDLY[kind] || FRIENDLY.http
+      if (ctx.isOwner) msgOut += `\n\n🛠️ _${String(err.message).slice(0, 220)}_` // detalle solo para el owner
+      await ctx.reply({ text: msgOut }).catch(() => {})
+    })
     return false
   },
 
