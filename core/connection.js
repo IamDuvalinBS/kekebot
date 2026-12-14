@@ -13,9 +13,14 @@ import { useMongoAuthState } from './mongoAuth.js'
 import { handleMessage } from './handler.js'
 import { dropGroup, norm } from './utils.js'
 import { getChat } from './database.js'
+import { status } from './server.js'
+
+export let currentSock = null
+const msgRetryCounterCache = new Map() // reintentos de descifrado (evita bucles de mensajes)
 
 let pairingNumber = config.pairingNumber // se pregunta una sola vez
 let fails405 = 0 // 405 seguidos
+export const SESSION_REPLACED_EXIT = 3 // start-termux.sh no reinicia con este código
 
 async function askNumber() {
   if (pairingNumber) return pairingNumber
@@ -62,8 +67,21 @@ export async function connect() {
     },
     browser: Browsers?.ubuntu ? Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '20.0.04'],
     printQRInTerminal: false,
-    markOnlineOnConnect: false
+    markOnlineOnConnect: false,
+    // Ahorro de RAM/datos (Termux y Render gratis): no descargar historial ni previews pesadas
+    syncFullHistory: false,
+    shouldSyncHistoryMessage: () => false,
+    generateHighQualityLinkPreview: false,
+    fireInitQueries: true,
+    connectTimeoutMs: 60_000,
+    keepAliveIntervalMs: 25_000,
+    defaultQueryTimeoutMs: 60_000,
+    retryRequestDelayMs: 500,
+    maxMsgRetryCount: 3,
+    msgRetryCounterCache: { get: k => msgRetryCounterCache.get(k), set: (k, v) => msgRetryCounterCache.set(k, v), del: k => msgRetryCounterCache.delete(k), flushAll: () => msgRetryCounterCache.clear() },
+    getMessage: async () => undefined
   })
+  currentSock = sock
 
   // ───── Vinculación por código (sin QR) ─────
   // Se pide el número UNA vez. El código se solicita con el evento qr o, si no llega, a los 3 s.
@@ -91,15 +109,24 @@ export async function connect() {
   })
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
+    if (connection === 'connecting') status.whatsapp = 'conectando'
     if (connection === 'open') {
       fails405 = 0
+      status.whatsapp = 'conectado'
       logger.info('Conectado a WhatsApp')
     }
     if (connection === 'close') {
       if (closed) return // evita reconectar dos veces
       closed = true
 
+      status.whatsapp = 'reconectando'
       const code = lastDisconnect?.error?.output?.statusCode
+      // 440: otra instancia (p. ej. Termux + Render a la vez, o un deploy nuevo) abrió la misma sesión.
+      // Reconectar aquí haría que las dos se expulsen sin parar, así que esta se apaga.
+      if (code === DisconnectReason.connectionReplaced) {
+        logger.error('La sesión se abrió en otro lado (440). Cierro esta instancia para no pelear con la otra.')
+        process.exit(SESSION_REPLACED_EXIT)
+      }
       if (code === DisconnectReason.loggedOut) {
         logger.error('Sesión cerrada. Borra la colección wa_auth en Mongo y vuelve a vincular.')
         process.exit(1)

@@ -7,10 +7,19 @@ export async function useMongoAuthState() {
 
   // Mongo solo acepta objetos como documento. Baileys también guarda strings/números/arrays
   // (p. ej. los mapeos LID<->número), así que esos se envuelven en { __v: valor }.
-  const write = (data, id) => {
+  const toDoc = data => {
     const v = JSON.parse(JSON.stringify(data, BufferJSON.replacer))
     const isObj = v !== null && typeof v === 'object' && !Array.isArray(v)
-    return col.replaceOne({ _id: id }, isObj ? v : { __v: v }, { upsert: true })
+    return isObj ? v : { __v: v }
+  }
+  const write = (data, id) => col.replaceOne({ _id: id }, toDoc(data), { upsert: true })
+
+  // Caché en RAM de las llaves de Signal: evita ir a Mongo en cada mensaje cifrado (mucho más rápido
+  // y gasta menos datos en Termux/Render). Escritura inmediata a Mongo (write-through).
+  const cache = new Map()
+  const cacheSet = (id, value) => {
+    cache.set(id, value)
+    if (cache.size > 5000) cache.delete(cache.keys().next().value)
   }
 
   const read = async id => {
@@ -33,8 +42,10 @@ export async function useMongoAuthState() {
           const data = {}
           await Promise.all(
             ids.map(async id => {
-              let value = await read(`${type}-${id}`)
-              if (type === 'app-state-sync-key' && value) {
+              const key = `${type}-${id}`
+              let value = cache.has(key) ? cache.get(key) : await read(key)
+              if (value != null && !cache.has(key)) cacheSet(key, value)
+              if (type === 'app-state-sync-key' && value && !(value instanceof proto.Message.AppStateSyncKeyData)) {
                 value = proto.Message.AppStateSyncKeyData.fromObject(value)
               }
               data[id] = value
@@ -43,15 +54,22 @@ export async function useMongoAuthState() {
           return data
         },
         set: async data => {
-          const tasks = []
+          // Una sola operación bulk en vez de una por llave
+          const ops = []
           for (const category in data) {
             for (const id in data[category]) {
               const value = data[category][id]
               const key = `${category}-${id}`
-              tasks.push(value ? write(value, key) : remove(key))
+              if (value) {
+                cacheSet(key, value)
+                ops.push({ replaceOne: { filter: { _id: key }, replacement: toDoc(value), upsert: true } })
+              } else {
+                cache.delete(key)
+                ops.push({ deleteOne: { filter: { _id: key } } })
+              }
             }
           }
-          await Promise.all(tasks)
+          if (ops.length) await col.bulkWrite(ops, { ordered: false })
         }
       }
     },

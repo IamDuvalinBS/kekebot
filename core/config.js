@@ -48,6 +48,8 @@ export const config = {
   geminiKey: env('GEMINI_API_KEY').trim(),
   geminiModel: env('GEMINI_MODEL').trim(),
   port: Number(process.env.PORT) || 3000,
+  publicUrl: (process.env.RENDER_EXTERNAL_URL || process.env.PUBLIC_URL || '').replace(/\/$/, ''), // para el auto-ping en Render
+  isRender: Boolean(process.env.RENDER),
   logLevel: process.env.LOG_LEVEL || 'info',
   hotReload: process.env.HOT_RELOAD === 'true'
 }

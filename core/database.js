@@ -130,7 +130,17 @@ export const Pfp = mongoose.models.Pfp || mongoose.model('Pfp', pfpSchema)
 export const BombTarget = mongoose.models.BombTarget || mongoose.model('BombTarget', bombTargetSchema)
 
 export async function connectDB() {
-  await mongoose.connect(config.mongoUri, { dbName: config.dbName })
+  // Pool pequeño: Render gratis (512 MB) y Termux no necesitan decenas de conexiones
+  await mongoose.connect(config.mongoUri, {
+    dbName: config.dbName,
+    maxPoolSize: 8,
+    minPoolSize: 1,
+    serverSelectionTimeoutMS: 15_000,
+    socketTimeoutMS: 45_000,
+    autoIndex: true
+  })
+  mongoose.connection.on('disconnected', () => logger.warn('MongoDB desconectado (se reconecta solo)'))
+  mongoose.connection.on('reconnected', () => logger.info('MongoDB reconectado'))
   logger.info('MongoDB conectado')
 }
 
