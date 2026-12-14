@@ -10,8 +10,10 @@ const DEFAULTS = {
   OWNERS: '', // números owner separados por coma
   PREFIXES: ['.', '!', '#', '/', '$'], // el primero es el principal (se muestra en el menú)
   BOT_TZ: 'America/Mexico_City',
-  GEMINI_API_KEY: 'AQ.Ab8RN6Iv5wMSW450vcPMku9m3VZUN25-3WLhPAA0V7VpKnHqIg', // clave de Google AI Studio para la IA (.ia). Vacío = la IA queda apagada
-  GEMINI_MODEL: '' // opcional: fuerza un modelo (ej: gemini-2.5-flash). Vacío = elige uno solo
+  GEMINI_API_KEY: '', // clave de Google AI Studio (opcional). Mejor ponla como variable de entorno, no aquí
+  GEMINI_MODEL: '', // opcional: fuerza un modelo de Gemini. Vacío = elige uno solo
+  GROQ_API_KEY: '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', // clave de console.groq.com (empieza con gsk_). Si existe, la IA usa Groq en vez de Gemini. Mejor como variable de entorno
+  GROQ_MODEL: '' // opcional: fuerza un modelo de Groq. Vacío = llama-3.3-70b-versatile (y llama-3.1-8b-instant de respaldo)
 }
 
 // ═════════ BOTONES DEL MENÚ (dejas vacío = ese botón no aparece) ═════════
@@ -47,6 +49,8 @@ export const config = {
   timezone: env('BOT_TZ'),
   geminiKey: env('GEMINI_API_KEY').trim(),
   geminiModel: env('GEMINI_MODEL').trim(),
+  groqKey: env('GROQ_API_KEY').trim(),
+  groqModel: env('GROQ_MODEL').trim(),
   port: Number(process.env.PORT) || 3000,
   publicUrl: (process.env.RENDER_EXTERNAL_URL || process.env.PUBLIC_URL || '').replace(/\/$/, ''), // para el auto-ping en Render
   isRender: Boolean(process.env.RENDER),
