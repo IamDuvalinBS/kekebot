@@ -78,11 +78,13 @@ const chatSchema = new Schema({
   jid: { type: String, required: true, unique: true },
   botOff: { type: Boolean, default: false },
   aiOff: { type: Boolean, default: false }, // IA apagada en este grupo (.ia off)
+  antilink: { type: Boolean, default: false }, // expulsa a quien mande enlaces de otros grupos (.antilink on)
   muted: { type: [String], default: undefined },
   banned: { type: [String], default: undefined }
 })
 
 // ───── Advertencias (.warn) ─────
+export const MAX_WARNS = 3 // al llegar aquí, se expulsa
 const warnSchema = new Schema({
   chat: String,
   jid: String,
