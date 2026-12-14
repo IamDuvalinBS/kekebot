@@ -107,6 +107,7 @@ Ejemplos de tono:
 }
 
 // ───────── Gemini ─────────
+
 class IAError extends Error {
   constructor(kind, detail) {
     super(`${kind}: ${detail}`)
@@ -199,7 +200,49 @@ async function geminiOnce(contents, maxOutputTokens, system = persona()) {
   return out
 }
 
+// ───────── Groq (API compatible con OpenAI) ─────────
+const GROQ = 'https://api.groq.com/openai/v1'
+const groqModels = () => (config.groqModel ? [config.groqModel] : ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'])
+
+async function groq(contents, maxOutputTokens, system) {
+  const messages = []
+  if (system) messages.push({ role: 'system', content: system })
+  for (const { role, parts } of contents) {
+    const content = (parts || []).map(p => p.text || '').join('').trim()
+    if (content) messages.push({ role: role === 'model' ? 'assistant' : 'user', content })
+  }
+  let last
+  for (const name of groqModels()) {
+    let res
+    try {
+      res = await fetch(`${GROQ}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.groqKey}` },
+        body: JSON.stringify({ model: name, messages, temperature: 0.85, max_tokens: maxOutputTokens }),
+        signal: AbortSignal.timeout(25_000)
+      })
+    } catch (err) {
+      throw new IAError(err.name === 'TimeoutError' ? 'timeout' : 'net', err.message)
+    }
+    if (!res.ok) {
+      const body = (await res.text().catch(() => '')).slice(0, 300)
+      if ([400, 404].includes(res.status) && /model/i.test(body) && !config.groqModel) {
+        last = new IAError('model', `${name}: ${body}`) // modelo retirado o sin acceso: prueba el siguiente
+        continue
+      }
+      throw new IAError(res.status === 429 ? 'quota' : [401, 403].includes(res.status) ? 'key' : 'http', `Groq ${res.status} (${name}): ${body}`)
+    }
+    const data = await res.json()
+    const choice = data?.choices?.[0]
+    const out = String(choice?.message?.content || '').trim()
+    if (!out) throw new IAError('empty', choice?.finish_reason || 'sin texto')
+    return out
+  }
+  throw last
+}
+
 async function gemini(contents, maxOutputTokens, system = persona()) {
+  if (config.groqKey) return groq(contents, maxOutputTokens, system) // si hay key de Groq, se usa Groq
   let last
   for (let i = 0; i < 4; i++) {
     try {
@@ -214,11 +257,11 @@ async function gemini(contents, maxOutputTokens, system = persona()) {
 
 // Mensaje claro para el chat (el detalle técnico solo lo ve el owner y la consola)
 const FRIENDLY = {
-  key: 'Mi API key de Gemini no sirve (inválida, vencida o sin permisos). Avísale a mi owner 🔑',
+  key: 'Mi API key de IA no sirve (inválida, vencida o sin permisos). Avísale a mi owner 🔑',
   quota: 'Ya gasté mi cuota de IA por ahora 😵 Intenta de nuevo en un ratito',
   model: 'Se me cayó el modelo de IA. Prueba otra vez en un momento 🔧',
-  timeout: 'Gemini tardó demasiado en responder ⏳ Intenta otra vez',
-  net: 'No pude conectarme con Gemini 📡 Intenta otra vez',
+  timeout: 'La IA tardó demasiado en responder ⏳ Intenta otra vez',
+  net: 'No pude conectarme con la IA 📡 Intenta otra vez',
   blocked: 'No puedo responder eso 🙈 Pregúntame otra cosa',
   empty: 'Me quedé en blanco 😅 ¿me lo repites?',
   http: 'La IA tuvo un problema inesperado 😿 Intenta otra vez'
@@ -230,6 +273,20 @@ async function transcribe(sock, msg) {
   if (!audio || Number(audio.seconds) > 90 || typeof downloadMediaMessage !== 'function') return ''
   const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage })
   if (!buffer?.length) return ''
+  if (config.groqKey) {
+    const form = new FormData()
+    form.append('file', new Blob([buffer], { type: audio.mimetype || 'audio/ogg' }), 'audio.ogg')
+    form.append('model', 'whisper-large-v3-turbo')
+    form.append('language', 'es')
+    const r = await fetch(`${GROQ}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${config.groqKey}` },
+      body: form,
+      signal: AbortSignal.timeout(30_000)
+    })
+    if (!r.ok) return ''
+    return String((await r.json())?.text || '').trim()
+  }
   return gemini(
     [
       {
@@ -405,7 +462,7 @@ export default {
   // Escucha todos los mensajes sin comando. Responde en segundo plano para no frenar al bot.
   async before(ctx) {
     const { sock, msg, from, sender, body, isGroup, chat, cmd, usedPrefix } = ctx
-    if (!config.geminiKey || cmd || usedPrefix) return false
+    if (!(config.groqKey || config.geminiKey) || cmd || usedPrefix) return false
 
     const hasAudio = Boolean(msg.message?.audioMessage)
     if (!body && !hasAudio) return false
@@ -469,7 +526,7 @@ export default {
       card({
         title: 'IA',
         icon: '🧠',
-        intro: config.geminiKey ? `La IA está ${chat?.aiOff ? 'apagada' : 'encendida'} aquí` : 'Falta la GEMINI_API_KEY para usar la IA',
+        intro: (config.groqKey || config.geminiKey) ? `La IA está ${chat?.aiOff ? 'apagada' : 'encendida'} aquí` : 'Falta la GROQ_API_KEY (o GEMINI_API_KEY) para usar la IA',
         fields: [
           ['Encender/apagar', `${p}ia on  /  ${p}ia off`, '💡'],
           ['Olvidar el chat', `${p}ia reset`, '🧹']
