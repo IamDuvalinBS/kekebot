@@ -10,7 +10,7 @@ const DEFAULTS = {
   OWNERS: '', // números owner separados por coma
   PREFIXES: ['.', '!', '#', '/', '$'], // el primero es el principal (se muestra en el menú)
   BOT_TZ: 'America/Mexico_City',
-  GEMINI_API_KEY: 'AQ.Ab8RN6KxSdwkzbqQgCHXUfpY70csWKyDdWqrZ7KcQJe3nqboOA', // clave de Google AI Studio para la IA (.ia). Vacío = la IA queda apagada
+  GEMINI_API_KEY: 'AQ.Ab8RN6Iv5wMSW450vcPMku9m3VZUN25-3WLhPAA0V7VpKnHqIg', // clave de Google AI Studio para la IA (.ia). Vacío = la IA queda apagada
   GEMINI_MODEL: '' // opcional: fuerza un modelo (ej: gemini-2.5-flash). Vacío = elige uno solo
 }
 
