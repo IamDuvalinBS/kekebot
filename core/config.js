@@ -2,9 +2,13 @@ import 'dotenv/config'
 
 // ═════════ AJUSTES PRINCIPALES (edita aquí) ═════════
 // Si existe una variable de entorno con el mismo nombre, esa tiene prioridad.
+// ═════════ MONGODB (siempre se leen de aquí, NO de .env ni de variables de entorno) ═════════
+const MONGO_USER = 'KekeBotUser'
+const MONGO_PASS = 'KekeBot2.0'
+const MONGO_HOST = 'cluster0.i5bryqz.mongodb.net'
+const MONGO_URI = `mongodb+srv://${encodeURIComponent(MONGO_USER)}:${encodeURIComponent(MONGO_PASS)}@${MONGO_HOST}/?retryWrites=true&w=majority`
+
 const DEFAULTS = {
-  MONGO_URI:
-    '',
   DB_NAME: 'kekebot',
   PAIRING_NUMBER: '', // número del bot con código de país, sin + (ej: 521234567890). Vacío = lo pregunta en consola
   OWNERS: '', // números owner separados por coma
@@ -44,7 +48,7 @@ export const config = {
   prefixes: [...prefixList].sort((a, b) => b.length - a.length),
   owners: env('OWNERS').split(',').map(n => n.trim()).filter(Boolean),
   pairingNumber: env('PAIRING_NUMBER').replace(/\D/g, ''),
-  mongoUri: env('MONGO_URI'),
+  mongoUri: MONGO_URI, // fija: ignora la variable de entorno MONGO_URI
   dbName: env('DB_NAME'),
   timezone: env('BOT_TZ'),
   geminiKey: env('GEMINI_API_KEY').trim(),
