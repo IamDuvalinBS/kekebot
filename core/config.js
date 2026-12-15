@@ -1,16 +1,10 @@
 import 'dotenv/config'
 
-// ═════════ MONGODB (edita aquí) ═════════
-// Estos datos YA NO se leen del .env ni de variables de entorno: solo de este archivo.
-// (Repo PRIVADO, porque aquí va la contraseña.) La contraseña se codifica sola, puede tener símbolos.
-const MONGO_USER = 'TU_USUARIO'
-const MONGO_PASS = 'TU_CONTRASEÑA'
-const MONGO_HOST = 'cluster0.xxxxx.mongodb.net' // el host de tu cluster de Atlas
-const MONGO_URI = `mongodb+srv://${encodeURIComponent(MONGO_USER)}:${encodeURIComponent(MONGO_PASS)}@${MONGO_HOST}/?retryWrites=true&w=majority`
-
 // ═════════ AJUSTES PRINCIPALES (edita aquí) ═════════
-// Si existe una variable de entorno con el mismo nombre, esa tiene prioridad (menos MONGO_URI).
+// Si existe una variable de entorno con el mismo nombre, esa tiene prioridad.
 const DEFAULTS = {
+  MONGO_URI:
+    '',
   DB_NAME: 'kekebot',
   PAIRING_NUMBER: '', // número del bot con código de país, sin + (ej: 521234567890). Vacío = lo pregunta en consola
   OWNERS: '', // números owner separados por coma
@@ -19,13 +13,13 @@ const DEFAULTS = {
   GEMINI_API_KEY: '', // clave de Google AI Studio (opcional). Mejor ponla como variable de entorno, no aquí
   GEMINI_MODEL: '', // opcional: fuerza un modelo de Gemini. Vacío = elige uno solo
   GROQ_API_KEY: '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', // clave de console.groq.com (empieza con gsk_). Si existe, la IA usa Groq en vez de Gemini. Mejor como variable de entorno
-  GROQ_MODEL: '' // opcional: fuerza un modelo de Groq. Vacío = llama-3.3-70b-versatile (y llama-3.1-8b-instant de respaldo)
+  GROQ_MODEL: 'openai/gpt-oss-120b', // opcional: fuerza un modelo de Groq. Vacío = llama-3.3-70b-versatile (y llama-3.1-8b-instant de respaldo)
 }
 
 // ═════════ BOTONES DEL MENÚ (dejas vacío = ese botón no aparece) ═════════
 const LINKS = {
-  channel: 'https://whatsapp.com/channel/0029VbEYaIq5vKAGf9npnX2J', // 📢 CANAL OFICIAL
-  community: 'https://chat.whatsapp.com/HRbT0RRDwZu1bgVAWGoBkD', // 🧸 Comunidad
+  channel: '', // 📢 CANAL OFICIAL
+  community: 'https://chat.whatsapp.com/DnWYpCBy9Eh1jTNiCSZ3LG', // 🧸 Comunidad
   group: '', // 🌺 Grupo oficial
   web: '' // ⚙️ Nuestra página
 }
@@ -50,7 +44,7 @@ export const config = {
   prefixes: [...prefixList].sort((a, b) => b.length - a.length),
   owners: env('OWNERS').split(',').map(n => n.trim()).filter(Boolean),
   pairingNumber: env('PAIRING_NUMBER').replace(/\D/g, ''),
-  mongoUri: MONGO_URI, // fija: ignora .env y variables de entorno
+  mongoUri: env('MONGO_URI'),
   dbName: env('DB_NAME'),
   timezone: env('BOT_TZ'),
   geminiKey: env('GEMINI_API_KEY').trim(),
