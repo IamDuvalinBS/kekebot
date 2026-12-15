@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import mongoose from 'mongoose'
 import { config } from './core/config.js'
 import { logger } from './core/logger.js'
@@ -32,6 +34,19 @@ process.on('SIGINT', () => shutdown('SIGINT'))
 
 startServer() // primero el puerto: Render lo necesita abierto rápido
 await connectDB()
+
+// Sesión de WhatsApp: la carpeta `auth_info` es solo un marcador local.
+// Si la borras (rm -rf auth_info), al prender el bot se borra la sesión guardada en Mongo
+// y te pide vincular de nuevo. Si existe, se conserva la misma sesión.
+// (En Render no se usa: su disco se borra en cada deploy y perderías la sesión.)
+if (!config.isRender) {
+  const marker = fileURLToPath(new URL('./auth_info', import.meta.url))
+  if (!fs.existsSync(marker)) {
+    await mongoose.connection.db.collection('wa_auth').deleteMany({})
+    fs.mkdirSync(marker, { recursive: true })
+    logger.info('auth_info no existía: sesión anterior borrada, se creará una nueva')
+  }
+}
 await loadPlugins()
 if (config.hotReload) watchPlugins()
 await connect()
