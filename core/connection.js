@@ -1,3 +1,6 @@
+import os from 'node:os'
+import crypto from 'node:crypto'
+import mongoose from 'mongoose'
 import pino from 'pino'
 import readline from 'node:readline/promises'
 import {
@@ -22,6 +25,39 @@ let pairingNumber = config.pairingNumber // se pregunta una sola vez
 let fails405 = 0 // 405 seguidos
 export const SESSION_REPLACED_EXIT = 3 // start-termux.sh no reinicia con este código
 
+// ───── Dueño de la sesión (evita el bucle cuando hay varias instancias) ─────
+// Al arrancar, esta instancia se anota en Mongo como la dueña. Si WhatsApp la expulsa (440), mira quién
+// es el dueño: si sigue siendo ella (nadie más nuevo arrancó) reconecta; si hay otra más nueva, se aparta.
+// Así SIEMPRE gana la última instancia en encenderse y las viejas se apagan solas.
+const INSTANCE_ID = crypto.randomUUID()
+let claimed = false
+
+const ownerDoc = () => mongoose.connection.db.collection('wa_instance')
+
+async function claimSession() {
+  if (claimed) return
+  try {
+    await ownerDoc().updateOne(
+      { _id: 'owner' },
+      { $set: { id: INSTANCE_ID, host: os.hostname(), pid: process.pid, at: Date.now() } },
+      { upsert: true }
+    )
+    claimed = true
+    logger.info('Esta instancia tomó la sesión (si había otras, se apagarán solas)')
+  } catch (err) {
+    logger.warn(`No pude registrar la instancia en Mongo: ${err.message}`)
+  }
+}
+
+async function iAmOwner() {
+  try {
+    const doc = await ownerDoc().findOne({ _id: 'owner' })
+    return !doc || doc.id === INSTANCE_ID
+  } catch {
+    return true // si no puedo consultar, sigo prendido
+  }
+}
+
 async function askNumber() {
   if (pairingNumber) return pairingNumber
   if (!process.stdin.isTTY) return ''
@@ -32,6 +68,7 @@ async function askNumber() {
 }
 
 export async function connect() {
+  await claimSession()
   const { state, saveCreds } = await useMongoAuthState()
 
   // Pide el número antes de abrir el socket (si no, WhatsApp cierra la conexión mientras escribes)
@@ -121,11 +158,16 @@ export async function connect() {
 
       status.whatsapp = 'reconectando'
       const code = lastDisconnect?.error?.output?.statusCode
-      // 440: otra instancia (p. ej. Termux + Render a la vez, o un deploy nuevo) abrió la misma sesión.
-      // Reconectar aquí haría que las dos se expulsen sin parar, así que esta se apaga.
+      // 440: la sesión se abrió en otro lado. Si esta instancia es la dueña (la más nueva) se queda prendida
+      // y reconecta; si hay una más nueva, se aparta para no pelear con ella.
+      let replaced = false
       if (code === DisconnectReason.connectionReplaced) {
-        logger.error('La sesión se abrió en otro lado (440). Cierro esta instancia para no pelear con la otra.')
-        process.exit(SESSION_REPLACED_EXIT)
+        if (!(await iAmOwner())) {
+          logger.error('Hay una instancia más nueva con la sesión (440). Esta se apaga y le deja el paso.')
+          process.exit(SESSION_REPLACED_EXIT)
+        }
+        replaced = true
+        logger.warn('La sesión se abrió en otro lado (440), pero esta es la instancia dueña: sigo prendida y reconecto...')
       }
       if (code === DisconnectReason.loggedOut) {
         logger.error('Sesión cerrada. Borra la colección wa_auth en Mongo y vuelve a vincular.')
@@ -147,7 +189,7 @@ export async function connect() {
       try { sock.end?.(undefined) } catch {}
 
       // 405 = rechazo: espera más para no empeorarlo
-      const wait = code === 405 ? 10000 : 3000
+      const wait = code === 405 ? 10000 : replaced ? 5000 : 3000
       setTimeout(() => connect().catch(err => logger.error(err, 'Error al reconectar')), wait)
     }
   })
