@@ -42,6 +42,10 @@ const waifuSchema = new Schema(
     source: { type: String, default: 'Desconocido' },
     image: String,
     postId: Number,
+    gender: { type: String, default: 'Femenino' },
+    link: String, // post de Danbooru de la imagen principal
+    score: { type: Number, default: 0 },
+    gallery: { type: [String], default: [] }, // fotos extra del personaje (.yandere / .yanderandom)
     rarity: String,
     rank: { type: Number, default: 0 },
     owner: { type: String, default: null, index: true },
