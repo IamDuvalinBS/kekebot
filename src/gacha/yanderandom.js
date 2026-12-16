@@ -1,121 +1,90 @@
-// SOLO OWNER. Importa personajes de Danbooru (únicamente rating:g = general) a MongoDB.
-//   .yanderandom               → 10 personajes populares al azar
-//   .yanderandom 30            → 30 personajes (máx. 50)
-//   .yanderandom hatsune_miku  → un personaje específico (tag de Danbooru)
+// SOLO OWNER. Elige animes al azar de Danbooru y agrega TODOS sus personajes (con galería de fotos).
+//   .yanderandom          → 6 animes
+//   .yanderandom 10       → 10 animes (máx. 10)
+//   .yanderandom <serie>  → una serie específica (tag de Danbooru, ej: mahou_shoujo_madoka_magica)
 import { card, t } from '../../core/style.js'
 import { Waifu } from '../../core/database.js'
-import { RARITIES } from '../../core/rarity.js'
-import { pick, pickWeighted, rand, shuffle, sleep } from '../../core/utils.js'
+import { addRandomAnimes, addSeries } from '../../core/danbooru.js'
+import { fmt } from '../../core/utils.js'
 
-const API = 'https://danbooru.donmai.us'
-const MAX = 50
-const DELAY = 800 // ms entre peticiones
+const DEFAULT = 6
+const MAX = 10
+let busy = false
 
-async function api(path) {
-  const res = await fetch(API + path, {
-    headers: { 'User-Agent': 'KekeBot/1.0' },
-    signal: AbortSignal.timeout(20000)
-  })
-  if (!res.ok) throw new Error(`Danbooru respondió ${res.status}`)
-  return res.json()
-}
-
-const pretty = s => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-const stripParens = s => s.replace(/_\(.*\)$/, '')
-
-// Devuelve el personaje guardado, o null si ya existía / no tiene buena imagen
-async function importTag(tag) {
-  if (await Waifu.exists({ tag })) return null
-
-  const posts = await api(`/posts.json?limit=30&tags=${encodeURIComponent(`${tag} rating:g`)}`)
-  const valid = posts.filter(
-    p => (p.large_file_url || p.file_url) && p.tag_string_character && p.tag_string_character.split(' ').length === 1
-  )
-  if (!valid.length) return null
-
-  const post = pick(valid)
-  const franchise = (post.tag_string_copyright || '').split(' ').find(c => c && c !== 'original')
-  const rarity = pickWeighted(RARITIES)
-
-  return Waifu.create({
-    tag,
-    name: pretty(stripParens(tag)),
-    source: franchise ? pretty(stripParens(franchise)) : 'Desconocido',
-    image: post.large_file_url || post.file_url,
-    postId: post.id,
-    rarity: rarity.id,
-    rank: RARITIES.indexOf(rarity)
-  })
-}
+const pretty = s => s.replace(/_/g, ' ')
 
 export default {
   name: 'yanderandom',
   aliases: ['danrandom', 'yr'],
-  description: 'Importa personajes a la base',
+  description: 'Agrega animes completos a la base',
   owner: true,
   hidden: true,
   async run({ args, reply }) {
+    if (busy) return reply(card({ title: 'YANDERANDOM', intro: 'Ya hay una carga en curso', outro: 'ESPERA A QUE TERMINE' }))
+
     const arg = args[0]
-    const specific = arg && !/^\d+$/.test(arg)
-    const amount = specific ? 1 : Math.min(Math.max(parseInt(arg) || 10, 1), MAX)
+    const specific = arg && !/^\d+$/.test(arg) ? arg.toLowerCase().replace(/\s+/g, '_') : null
+    const amount = Math.min(MAX, Math.max(1, parseInt(arg, 10) || DEFAULT))
 
-    await reply(
-      card({
-        title: 'YANDERANDOM',
-        intro: 'Importando personajes...',
-        fields: [['Cantidad', String(amount), '📦']],
-        outro: 'ESPERA UN MOMENTO'
-      })
-    )
-
-    const saved = []
-    let error = null
-
+    busy = true
     try {
-      if (specific) {
-        const w = await importTag(arg.toLowerCase().replace(/\s+/g, '_'))
-        if (w) saved.push(w)
-      } else {
-        let requests = 0
-        const limit = amount * 6
-        while (saved.length < amount && requests < limit) {
-          const tags = await api(
-            `/tags.json?search[category]=4&search[order]=count&search[hide_empty]=true&limit=100&page=${rand(1, 10)}`
-          )
-          requests++
-          for (const tag of shuffle(tags)) {
-            if (saved.length >= amount || requests >= limit) break
-            await sleep(DELAY)
-            requests++
-            const w = await importTag(tag.name)
-            if (w) saved.push(w)
-          }
-        }
+      await reply(
+        card({
+          title: 'YANDERANDOM',
+          intro: 'Descargando todos los personajes...',
+          fields: [[specific ? 'Serie' : 'Animes', specific ? pretty(specific) : String(amount), '📦']],
+          outro: 'ESTO TARDA VARIOS MINUTOS'
+        })
+      )
+
+      const perSeries = async (series, r) => {
+        const why = !r.added.length ? Object.entries(r.rejections || {}).sort((a, b) => b[1] - a[1])[0] : null
+        await reply(
+          card({
+            title: 'YANDERANDOM',
+            intro: pretty(series),
+            fields: [
+              ['Nuevos', fmt(r.added.length), '✅'],
+              ['Fotos', fmt(r.newPhotos || 0), '🖼️'],
+              ...(why ? [['Motivo', `${why[0]} (${why[1]})`, '⚠️']] : [])
+            ]
+          })
+        )
       }
-    } catch (err) {
-      error = err.message
+
+      let summary
+      try {
+        if (specific) {
+          const r = await addSeries(specific)
+          summary = [{ series: specific, ...r }]
+          await perSeries(specific, r)
+        } else {
+          summary = await addRandomAnimes(amount, perSeries)
+        }
+      } catch (err) {
+        return reply(card({ title: 'YANDERANDOM', intro: 'Error consultando las fuentes', fields: [['Error', err.message, '⚠️']] }))
+      }
+
+      const total = summary.reduce((n, s) => n + s.added.length, 0)
+      const photos = summary.reduce((n, s) => n + (s.newPhotos || 0), 0)
+      const lines = summary.map(s => `☆ ${t(pretty(s.series))} - ${s.added.length}`)
+      if (!summary.length) lines.push(t('No se encontró ningún anime en esta tanda'))
+
+      await reply(
+        card({
+          title: 'YANDERANDOM',
+          intro: '¡Importación terminada!',
+          fields: [
+            ['Guardados', fmt(total), '✅'],
+            ['Fotos', fmt(photos), '🖼️'],
+            ['Total en base', fmt(await Waifu.countDocuments()), '🗂️']
+          ],
+          lines,
+          outro: 'LISTO PARA USAR .RW'
+        })
+      )
+    } finally {
+      busy = false
     }
-
-    const totalDb = await Waifu.countDocuments()
-    const names = saved.slice(0, 10).map(w => `☆ ${t(w.name)}`)
-    if (saved.length > 10) names.push(`☆ ${t(`y ${saved.length - 10} más...`)}`)
-
-    await reply(
-      card({
-        title: 'YANDERANDOM',
-        intro: saved.length
-          ? '¡Importación terminada!'
-          : specific
-            ? 'Ese personaje ya existe o no tiene imágenes'
-            : 'No se pudo guardar nada',
-        fields: [
-          ['Guardados', String(saved.length), '✅'],
-          ['Total en base', String(totalDb), '🗂️'],
-          ...(error ? [['Aviso', error, '⚠️']] : [])
-        ],
-        lines: names,
-        outro: 'LISTO PARA USAR .RW'
-      })
-    )
   }
 }
