@@ -31,6 +31,7 @@ const CATEGORIES = {
   random: 'RANDOM',
   gacha: 'GACHA',
   descargas: 'DESCARGAS 📥',
+  nsfw: 'NSFW 🔞',
   admin: 'ADMINISTRACIÓN 👮',
   musica: 'MUSICA'
 }
