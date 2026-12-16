@@ -28,13 +28,16 @@ export async function loadPlugins() {
 
   for (const file of walk(SRC)) {
     try {
-      const { default: plugin } = await import(`${pathToFileURL(file).href}?v=${stamp}`)
-      if (!plugin) continue
-      plugin.category ??= path.basename(path.dirname(file))
-      if (typeof plugin.before === 'function') befores.push(plugin)
-      if (plugin.name) {
-        plugins.push(plugin)
-        for (const n of [plugin.name, ...(plugin.aliases || [])]) commands.set(n.toLowerCase(), plugin)
+      const { default: exported } = await import(`${pathToFileURL(file).href}?v=${stamp}`)
+      if (!exported) continue
+      // Un archivo puede exportar un plugin o un array de plugins (ej. src/nsfw/reacciones.js)
+      for (const plugin of Array.isArray(exported) ? exported : [exported]) {
+        plugin.category ??= path.basename(path.dirname(file))
+        if (typeof plugin.before === 'function') befores.push(plugin)
+        if (plugin.name) {
+          plugins.push(plugin)
+          for (const n of [plugin.name, ...(plugin.aliases || [])]) commands.set(n.toLowerCase(), plugin)
+        }
       }
     } catch (err) {
       logger.error(err, `Error cargando ${path.relative(SRC, file)}`)

@@ -42,10 +42,6 @@ const waifuSchema = new Schema(
     source: { type: String, default: 'Desconocido' },
     image: String,
     postId: Number,
-    gender: { type: String, default: 'Femenino' },
-    link: String, // post de Danbooru de la imagen principal
-    score: { type: Number, default: 0 },
-    gallery: { type: [String], default: [] }, // fotos extra del personaje (.yandere / .yanderandom)
     rarity: String,
     rank: { type: Number, default: 0 },
     owner: { type: String, default: null, index: true },
@@ -83,6 +79,7 @@ const chatSchema = new Schema({
   botOff: { type: Boolean, default: false },
   aiOff: { type: Boolean, default: false }, // IA apagada en este grupo (.ia off)
   antilink: { type: Boolean, default: false }, // expulsa a quien mande enlaces de otros grupos (.antilink on)
+  nsfw: { type: Boolean, default: false }, // reacciones NSFW activas en este grupo (.nsfw on)
   muted: { type: [String], default: undefined },
   banned: { type: [String], default: undefined }
 })
