@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import axios from 'axios'
 import { card, usage, cooldownCard } from '../../core/style.js'
 import { updateChat } from '../../core/database.js'
 import { getGroup, findParticipant, getTarget, tag, pick } from '../../core/utils.js'
@@ -20,10 +21,10 @@ const FETCH_TIMEOUT = 8_000
 const UA = 'Mozilla/5.0 (compatible; KekeBot/1.0)'
 
 // ═════════ PROVEEDORES (cada uno devuelve una URL) ═════════
+// axios + IPv4: en Termux el fetch nativo de Node suele fallar por DNS/IPv6
 async function getJson(url) {
-  const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_TIMEOUT) })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res.json()
+  const { data } = await axios.get(url, { headers: { 'user-agent': UA, accept: 'application/json' }, timeout: FETCH_TIMEOUT, family: 4 })
+  return data
 }
 
 const purrbot = (endpoint, format = 'gif') => async () => {
@@ -40,6 +41,17 @@ const waifuPics = type => async () => {
   const d = await getJson(`https://waifu.pics/api/nsfw/${type}`)
   if (!d?.url) throw new Error(`waifu.pics/${type}: respuesta vacía`)
   return d.url
+}
+
+const nekobot = type => async () => {
+  const d = await getJson(`https://nekobot.xyz/api/image?type=${type}`)
+  if (!d?.success || !d?.message) throw new Error(`nekobot/${type}: respuesta vacía`)
+  return d.message
+}
+const waifuIm = tag => async () => {
+  const url = (await getJson(`https://api.waifu.im/search?included_tags=${tag}&is_nsfw=true`))?.images?.[0]?.url
+  if (!url) throw new Error(`waifu.im/${tag}: respuesta vacía`)
+  return url
 }
 
 // Prueba los proveedores en orden aleatorio hasta que uno responda
@@ -63,17 +75,17 @@ const CATEGORY_LABEL = {
 // templates.solo → sin objetivo | templates.duo → con objetivo ({target})
 const COMMANDS = [
   { name: 'lewd', aliases: ['pervertido', 'pervertida'], emoji: '😏', category: 'pareja', requiresTarget: true,
-    templates: { solo: 'se puso *lewd* 😏', duo: 'le está dedicando un *lewd* a *{target}* 😏' }, providers: [purrbot('lewd')] },
+    templates: { solo: 'se puso *lewd* 😏', duo: 'le está dedicando un *lewd* a *{target}* 😏' }, providers: [purrbot('lewd'), waifuIm('ero')] },
   { name: 'ero', aliases: ['eroge'], emoji: '🔞', category: 'pareja', requiresTarget: true,
-    templates: { solo: 'entró en modo *ero* 🔞', duo: 'le puso cara de *ero* a *{target}* 🔞' }, providers: [purrbot('ero')] },
+    templates: { solo: 'entró en modo *ero* 🔞', duo: 'le puso cara de *ero* a *{target}* 🔞' }, providers: [purrbot('ero'), waifuIm('ero'), nekobot('hentai')] },
   { name: 'blowjob', aliases: ['mamada'], emoji: '💦', category: 'pareja', requiresTarget: true, // .bj es el blackjack
-    templates: { solo: 'está en un *blowjob* 💦', duo: 'le está haciendo un *blowjob* a *{target}* 💦' }, providers: [purrbot('blowjob'), waifuPics('blowjob')] },
+    templates: { solo: 'está en un *blowjob* 💦', duo: 'le está haciendo un *blowjob* a *{target}* 💦' }, providers: [purrbot('blowjob'), waifuPics('blowjob'), waifuIm('oral')] },
   { name: 'anal', aliases: [], emoji: '🍑', category: 'pareja', requiresTarget: true,
-    templates: { solo: 'va por la puerta de atrás 🍑', duo: 'se la está metiendo a *{target}* por el *anal* 🍑' }, providers: [purrbot('anal')] },
+    templates: { solo: 'va por la puerta de atrás 🍑', duo: 'se la está metiendo a *{target}* por el *anal* 🍑' }, providers: [purrbot('anal'), nekobot('anal')] },
   { name: 'spank', aliases: ['nalgada'], emoji: '👋', category: 'pareja', requiresTarget: true,
-    templates: { solo: 'está repartiendo *nalgadas* 👋', duo: 'le da una *nalgada* a *{target}* 👋' }, providers: [purrbot('spank')] },
+    templates: { solo: 'está repartiendo *nalgadas* 👋', duo: 'le da una *nalgada* a *{target}* 👋' }, providers: [purrbot('spank'), nekobot('ass')] },
   { name: 'pussy', aliases: ['gatita'], emoji: '🐱', category: 'solo', requiresTarget: false,
-    templates: { solo: 'muestra su *pussy* 🐱', duo: 'le enseña la *pussy* a *{target}* 🐱' }, providers: [purrbot('pussy')] },
+    templates: { solo: 'muestra su *pussy* 🐱', duo: 'le enseña la *pussy* a *{target}* 🐱' }, providers: [purrbot('pussy'), nekobot('pussy')] },
   { name: 'cum', aliases: ['corrida', 'acabo'], emoji: '🥵', category: 'solo', requiresTarget: false,
     templates: { solo: 'se vino encima 🥵', duo: 'se vino sobre *{target}* 🥵' }, providers: [purrbot('cum')] },
   { name: 'solo', aliases: ['masturbarse'], emoji: '🫦', category: 'solo', requiresTarget: false,
@@ -85,7 +97,7 @@ const COMMANDS = [
   { name: 'trap', aliases: ['traps'], emoji: '🌸', category: 'personajes', requiresTarget: false,
     templates: { solo: 'manda un *trap* 🌸', duo: 'le manda un *trap* a *{target}* 🌸' }, providers: [waifuPics('trap')] },
   { name: 'yaoi', aliases: [], emoji: '👨‍❤️‍👨', category: 'duos', requiresTarget: true,
-    templates: { solo: 'está en modo *yaoi* 👨‍❤️‍👨', duo: 'se enreda con *{target}* 👨‍❤️‍👨' }, providers: [purrbot('yaoi')] },
+    templates: { solo: 'está en modo *yaoi* 👨‍❤️‍👨', duo: 'se enreda con *{target}* 👨‍❤️‍👨' }, providers: [purrbot('yaoi'), nekobot('yaoi')] },
   { name: 'yuri', aliases: [], emoji: '👩‍❤️‍👩', category: 'duos', requiresTarget: true,
     templates: { solo: 'está en modo *yuri* 👩‍❤️‍👩', duo: 'se enreda con *{target}* 👩‍❤️‍👩' }, providers: [purrbot('yuri')] }
 ]
@@ -159,9 +171,8 @@ async function gifToMp4(file) {
 async function storeMedia(name, url) {
   const fallback = { value: url, mimetype: 'image/gif', isGif: true } // si algo falla, se manda la URL directa
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT) })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const buf = Buffer.from(await res.arrayBuffer())
+    const res = await axios.get(url, { responseType: 'arraybuffer', headers: { 'user-agent': UA }, timeout: 15_000, family: 4, maxContentLength: 30 * 1024 * 1024 })
+    const buf = Buffer.from(res.data)
     const ext = sniff(buf)
     if (!ext) return fallback
 
@@ -227,7 +238,10 @@ async function ejecutar(ctx, cmd, { silentIfOff = false } = {}) {
     media = await getMedia(cmd)
   } catch (err) {
     console.error(`[nsfw:${cmd.name}]`, err.message)
-    return reply(card({ title: cmd.name.toUpperCase(), icon: '❌', intro: 'No pude obtener la reacción, intenta de nuevo' }))
+    return reply(card({
+      title: cmd.name.toUpperCase(), icon: '❌', intro: 'No pude obtener la reacción, intenta de nuevo',
+      ...(ctx.isOwner ? { fields: [['Motivo (solo owner)', String(err.message).slice(0, 300), '🛠️']] } : {})
+    }))
   }
 
   const template = plain(target ? cmd.templates.duo : cmd.templates.solo).replace('{target}', target ? tag(target) : 'alguien')
