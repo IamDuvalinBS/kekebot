@@ -16,7 +16,7 @@ keke/
    ├─ bot/       ping, menu
    ├─ economia/  daily, semanal, navidad, work, crime, mine, afk, bal, baltop, dep, retirar, rob, eshop
    ├─ casino/    penal, bj, coinflip
-   ├─ gacha/     rw, rk, c, harem, kekes, bomkes, yanderandom (owner)
+   ├─ gacha/     rw, rk, c, harem, kekes, bomkes, yandere + yanderandom (owner)
    ├─ perfil/    perfil, setbio, setpfp, cumple, marry, divorce
    ├─ ia/        ia (conversación con Gemini + comando .ia on/off)
    └─ admin/     keke, kick/ban, unban, mute, unmute, close, open, warn, unwarn, warns
@@ -51,6 +51,8 @@ Keke conversa con Gemini y conoce todos sus comandos (el prompt se arma solo des
 - **Admins:** `.ia on` / `.ia off` (por grupo) y `.ia reset` (olvida el chat). Sin stickers.
 
 ## Gacha
+`.yandere <link de Danbooru> [máx. posts]` (owner) agrega los personajes de un post, búsqueda, pool o serie, con galería de fotos. `.yanderandom [n]` (owner) elige `n` animes al azar (def. 6, máx. 10) y agrega todos sus personajes; `.yanderandom <serie>` una serie concreta. Solo rating `g` por defecto (`KEKE_DANBOORU_RATINGS`); ajustes opcionales `KEKE_YANDERE_*` en `core/danbooru.js`.
+
 `.rw` y `.rk` tienen cooldown de **20 min** por usuario (cada uno el suyo). Cada tirada tiene 1% de dar un ticket 🎟️ (`TICKET_CHANCE` en `core/gacha.js`).
 
 ## Casino (`core/economy.js` → `CASINO`)
