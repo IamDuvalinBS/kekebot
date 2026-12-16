@@ -3,8 +3,8 @@ import 'dotenv/config'
 // ═════════ AJUSTES PRINCIPALES (edita aquí) ═════════
 // Si existe una variable de entorno con el mismo nombre, esa tiene prioridad.
 // ═════════ MONGODB (siempre se leen de aquí, NO de .env ni de variables de entorno) ═════════
-const MONGO_USER = 'KekeBotUser'
-const MONGO_PASS = 'KekeBot2.0'
+const MONGO_USER = 'itspizzamc_db_user'
+const MONGO_PASS = 'Kekebot67'
 const MONGO_HOST = 'cluster0.i5bryqz.mongodb.net'
 const MONGO_URI = `mongodb+srv://${encodeURIComponent(MONGO_USER)}:${encodeURIComponent(MONGO_PASS)}@${MONGO_HOST}/?retryWrites=true&w=majority`
 
