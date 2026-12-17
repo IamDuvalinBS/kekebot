@@ -1,4 +1,4 @@
-import fs from 'node:fs'
+ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import mongoose from 'mongoose'
 import { config } from './core/config.js'
@@ -33,7 +33,14 @@ process.on('SIGTERM', () => shutdown('SIGTERM'))
 process.on('SIGINT', () => shutdown('SIGINT'))
 
 startServer() // primero el puerto: Render lo necesita abierto rápido
-await connectDB()
+try {
+  await connectDB()
+} catch (err) {
+  // Sin base de datos el bot no puede funcionar: avisa claro y sale (Render lo reinicia solo)
+  if (/auth/i.test(err.message)) logger.error('MongoDB rechazó el usuario o la contraseña. Revisa MONGO_USER y MONGO_PASS en core/config.js (Atlas > Database Access)')
+  else logger.error(err, 'No pude conectar a MongoDB (revisa Atlas > Network Access)')
+  process.exit(1)
+}
 
 // Sesión de WhatsApp: la carpeta `auth_info` es solo un marcador local.
 // Si la borras (rm -rf auth_info), al prender el bot se borra la sesión guardada en Mongo
