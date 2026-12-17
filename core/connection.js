@@ -67,9 +67,20 @@ async function askNumber() {
   return pairingNumber
 }
 
+// Borra la sesión guardada (solo wa_auth: los datos del bot no se tocan)
+const wipeSession = () => mongoose.connection.db.collection('wa_auth').deleteMany({})
+let lastWipe = 0
+
 export async function connect() {
   await claimSession()
-  const { state, saveCreds } = await useMongoAuthState()
+  let { state, saveCreds } = await useMongoAuthState()
+
+  // Vinculación a medias (se pidió código y no se completó): no sirve, se empieza de cero
+  if (!state.creds.registered && !state.creds.account && state.creds.me) {
+    logger.warn('La sesión guardada quedó a medias: se borra y se pedirá un código nuevo')
+    await wipeSession()
+    ;({ state, saveCreds } = await useMongoAuthState())
+  }
 
   // Pide el número antes de abrir el socket (si no, WhatsApp cierra la conexión mientras escribes)
   let number = ''
@@ -169,9 +180,11 @@ export async function connect() {
         replaced = true
         logger.warn('La sesión se abrió en otro lado (440), pero esta es la instancia dueña: sigo prendida y reconecto...')
       }
-      if (code === DisconnectReason.loggedOut) {
-        logger.error('Sesión cerrada. Borra la colección wa_auth en Mongo y vuelve a vincular.')
-        process.exit(1)
+      // 401: WhatsApp cerró la sesión o ya no sirve
+      const loggedOut = code === DisconnectReason.loggedOut
+      if (loggedOut && !(await iAmOwner())) {
+        logger.error('Hay una instancia más nueva: esta se apaga sin tocar la sesión')
+        process.exit(SESSION_REPLACED_EXIT)
       }
 
       logger.warn(`Conexión cerrada (${code}). Reconectando...`)
@@ -189,7 +202,20 @@ export async function connect() {
       try { sock.end?.(undefined) } catch {}
 
       // 405 = rechazo: espera más para no empeorarlo
-      const wait = code === 405 ? 10000 : replaced ? 5000 : 3000
+      let wait = code === 405 ? 10000 : replaced ? 5000 : 3000
+
+      if (loggedOut) {
+        logger.error('Sesión cerrada o inválida: la borro y te mando un código de vinculación nuevo')
+        try {
+          await wipeSession()
+          // Si se acaba de borrar y vuelve a fallar, espera 1 min para no pedir códigos sin parar
+          if (Date.now() - lastWipe < 60_000) wait = 60_000
+          lastWipe = Date.now()
+        } catch (err) {
+          logger.error(`No pude borrar la sesión: ${err.message}`)
+          process.exit(1)
+        }
+      }
       setTimeout(() => connect().catch(err => logger.error(err, 'Error al reconectar')), wait)
     }
   })
