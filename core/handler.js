@@ -5,6 +5,14 @@ import { getUser, getChat } from './database.js'
 import { denied } from './style.js'
 import { unwrapMessage, getGroup, isSame } from './utils.js'
 
+// Un comando a la vez por usuario en economía/gacha/perfil: evita cobrar doble (.daily, .bj, etc.)
+const queues = new Map()
+function inQueue(key, task) {
+  const next = (queues.get(key) || Promise.resolve()).catch(() => {}).then(task)
+  queues.set(key, next)
+  return next.finally(() => { if (queues.get(key) === next) queues.delete(key) })
+}
+
 function getText(msg) {
   const m = msg.message
   return (
@@ -85,7 +93,11 @@ export async function handleMessage(sock, msg) {
     ctx.isBotAdmin = isBotAdmin
   }
 
-  ctx.user = await getUser(sender, msg.pushName)
+  const run = async () => {
+    ctx.user = await getUser(sender, msg.pushName)
+    await cmd.run(ctx)
+  }
 
-  await cmd.run(ctx)
+  if (['economia', 'gacha', 'perfil'].includes(cmd.category)) await inQueue(sender, run)
+  else await run()
 }
