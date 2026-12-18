@@ -3,7 +3,7 @@ import { config } from './config.js'
 import { registry } from './loader.js'
 import { getUser, getChat } from './database.js'
 import { denied } from './style.js'
-import { unwrapMessage, getGroup, isSame } from './utils.js'
+import { unwrapMessage, getGroup, isSame, isDueno as esDueno, isOwner as esOwner, idsOf } from './utils.js'
 
 // Un comando a la vez por usuario en economía/gacha/perfil: evita cobrar doble (.daily, .bj, etc.)
 const queues = new Map()
@@ -42,8 +42,17 @@ export async function handleMessage(sock, msg) {
     : jidNormalizedUser(msg.key.participant || from)
   const number = sender.split('@')[0]
   const body = getText(msg).trim()
-  // El dueño del bot principal (fromMe) siempre cuenta como owner
-  const isOwner = fromMe || config.owners.includes(number)
+  // El número del bot principal (fromMe) siempre cuenta como dueño
+  let ids = [sender, msg.key.participantAlt, msg.key.senderPn].filter(Boolean)
+  // En grupos el remitente puede llegar como @lid: se busca su número real en los participantes
+  if (!fromMe && isGroup && sender.endsWith('@lid') && !ids.some(esOwner)) {
+    try {
+      const part = (await getGroup(sock, from)).participants.find(p => isSame(p, sender))
+      if (part) ids = [...ids, ...idsOf(part)]
+    } catch {}
+  }
+  const isDueno = fromMe || ids.some(esDueno)
+  const isOwner = isDueno || ids.some(esOwner)
 
   // ───── Comando (si lo hay) ─────
   const prefix = config.prefixes.find(p => body.startsWith(p))
@@ -65,7 +74,7 @@ export async function handleMessage(sock, msg) {
     )
 
   const ctx = {
-    sock, msg, from, sender, number, body, isGroup, isOwner, reply, config, chat,
+    sock, msg, from, sender, number, body, isGroup, isOwner, isDueno, reply, config, chat,
     cmd, command: name, usedPrefix: prefix, args, text: args.join(' ')
   }
 
@@ -77,6 +86,7 @@ export async function handleMessage(sock, msg) {
   if (!cmd) return
 
   // ───── Flags del plugin ─────
+  if (cmd.dueno && !isDueno) return reply(denied('Solo mis dueños pueden usar este comando'))
   if (cmd.owner && !isOwner) return reply(denied('Solo mi owner puede usar este comando'))
   if (cmd.group && !isGroup) return reply(denied('Este comando solo funciona en grupos'))
   if (cmd.private && isGroup) return reply(denied('Este comando solo funciona en privado'))

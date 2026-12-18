@@ -1,4 +1,5 @@
 import { jidNormalizedUser } from './baileys.js'
+import { config } from './config.js'
 
 export const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min
 export const pick = arr => arr[Math.floor(Math.random() * arr.length)]
@@ -98,3 +99,20 @@ export async function getGroup(sock, jid) {
 export const dropGroup = jid => groupCache.delete(jid)
 
 export const findParticipant = (meta, jid) => meta.participants.find(p => isSame(p, jid))
+
+// ───── Rangos: dueño (todo) y owner (los comandos de owner; el dueño también puede) ─────
+const numberOf = jid => String(jid || '').split('@')[0].split(':')[0]
+
+// Un mismo número de México llega como 521… o 52…: se compara siempre sin el "1"
+const normNumber = text => {
+  const n = String(text || '').replace(/\D/g, '')
+  return /^521\d{10}$/.test(n) ? `52${n.slice(3)}` : n
+}
+
+const inList = (list, jid) => {
+  const n = normNumber(numberOf(jid))
+  return list.some(o => o === jid || normNumber(numberOf(o)) === n)
+}
+
+export const isDueno = jid => inList(config.duenos, jid)
+export const isOwner = jid => isDueno(jid) || inList(config.owners, jid)

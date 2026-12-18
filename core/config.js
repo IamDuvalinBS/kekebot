@@ -11,7 +11,8 @@ const MONGO_URI = `mongodb+srv://${encodeURIComponent(MONGO_USER)}:${encodeURICo
 const DEFAULTS = {
   DB_NAME: 'kekebot',
   PAIRING_NUMBER: '', // número del bot con código de país, sin + (ej: 521234567890). Vacío = lo pregunta en consola
-  OWNERS: '', // números owner separados por coma
+  OWNERS_EXTRA: '', // owners extra (sin tocar el código), números separados por coma
+  DUENOS_EXTRA: '', // dueños extra (sin tocar el código), números separados por coma
   PREFIXES: ['.', '!', '#', '/', '$'], // el primero es el principal (se muestra en el menú)
   BOT_TZ: 'America/Mexico_City',
   GEMINI_API_KEY: 'AQ.Ab8RN6LC_yx6mepOZnS_kJx_yXqzHcq_ty8-gK4YfrJjeLoTIw', // clave de Google AI Studio (opcional). Mejor ponla como variable de entorno, no aquí
@@ -33,6 +34,22 @@ const CHANNEL_NAME = 'Keke Bot • Canal Oficial' // texto de "Reenviado de ..."
 
 // ════════════════════════════════════════════════════
 
+// ═════════ RANGOS ═════════
+// DUEÑOS: rango más alto, pueden usar TODO (comandos de dueños y de owners).
+// OWNERS: rango medio, administran el bot pero NO usan los comandos exclusivos de dueños.
+// Cada persona puede ser número (@s.whatsapp.net) o ID interno (@lid). Cada comando elige su nivel con `owner: true` o `dueno: true`.
+const DUENOS = [
+  '5219613627169@s.whatsapp.net',
+  '155345393565872@lid',
+  '573019409307@s.whatsapp.net',
+  '188639879372966@lid',
+  '528719632704@s.whatsapp.net'
+]
+const OWNERS = [
+  '50497028285@s.whatsapp.net',
+  '595981286874@s.whatsapp.net' // Keke
+]
+
 const env = key => process.env[key] || DEFAULTS[key]
 // En variables de entorno: BOT_PREFIX=". ! # /" (separados por espacio)
 const prefixList = (process.env.BOT_PREFIX ? process.env.BOT_PREFIX.split(/\s+/) : DEFAULTS.PREFIXES).filter(Boolean)
@@ -47,7 +64,8 @@ export const config = {
   currencyEmoji: '🪙',
   prefix: prefixList[0],
   prefixes: [...prefixList].sort((a, b) => b.length - a.length),
-  owners: env('OWNERS').split(',').map(n => n.trim()).filter(Boolean),
+  duenos: [...DUENOS, ...env('DUENOS_EXTRA').split(',').map(n => n.trim()).filter(Boolean)],
+  owners: [...OWNERS, ...env('OWNERS_EXTRA').split(',').map(n => n.trim()).filter(Boolean)],
   pairingNumber: env('PAIRING_NUMBER').replace(/\D/g, ''),
   mongoUri: MONGO_URI, // fija: ignora la variable de entorno MONGO_URI
   dbName: env('DB_NAME'),
