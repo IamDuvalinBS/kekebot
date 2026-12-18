@@ -1,5 +1,5 @@
 import { card, usage } from '../../core/style.js'
-import { getTarget, isBotJid, tag, getGroup, findParticipant, idsOf, dropGroup, norm } from '../../core/utils.js'
+import { getTarget, isBotJid, isOwner, tag, getGroup, findParticipant, idsOf, dropGroup, norm } from '../../core/utils.js'
 import { updateChat } from '../../core/database.js'
 
 export default {
@@ -20,7 +20,7 @@ export default {
     if (!part) return reply(card({ title, icon: '🚫', intro: 'Ese usuario no está en el grupo' }))
     if (isBotJid(sock, norm(part.id))) return reply(card({ title, icon: '🚫', intro: 'No puedo sacarme a mí mismo 😿' }))
     if (part.admin) return reply(card({ title, icon: '🚫', intro: 'No puedo sacar a un admin', outro: 'QUÍTALE EL ADMIN PRIMERO' }))
-    if (config.owners.includes(norm(part.id).split('@')[0])) return reply(card({ title, icon: '🚫', intro: 'Ese es mi owner, ni de broma' }))
+    if (idsOf(part).some(isOwner)) return reply(card({ title, icon: '🚫', intro: 'Ese es mi owner, ni de broma' }))
 
     await sock.groupParticipantsUpdate(from, [part.id], 'remove')
     dropGroup(from)
