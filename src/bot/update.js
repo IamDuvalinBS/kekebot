@@ -82,8 +82,8 @@ async function updateGit(reply) {
 const update = {
   name: 'update',
   aliases: ['actualizar', 'upgrade'],
-  description: 'Actualiza el bot desde GitHub y lo reinicia (solo owner)',
-  owner: true,
+  description: 'Actualiza el bot desde GitHub y lo reinicia (solo dueños)',
+  dueno: true,
   async run({ reply }) {
     try {
       if (IS_RENDER) await updateRender(reply)
@@ -98,8 +98,8 @@ const update = {
 const reiniciar = {
   name: 'restart',
   aliases: ['reiniciar', 'reboot'],
-  description: 'Reinicia el bot sin actualizar (solo owner)',
-  owner: true,
+  description: 'Reinicia el bot sin actualizar (solo dueños)',
+  dueno: true,
   async run({ reply }) {
     await reply('♻️ Reiniciando el bot...')
     await restart()
