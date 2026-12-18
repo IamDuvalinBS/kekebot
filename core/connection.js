@@ -6,7 +6,6 @@ import readline from 'node:readline/promises'
 import {
   makeWASocket,
   DisconnectReason,
-  fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   Browsers
 } from './baileys.js'
@@ -71,6 +70,33 @@ async function askNumber() {
 const wipeSession = () => mongoose.connection.db.collection('wa_auth').deleteMany({})
 let lastWipe = 0
 
+// Versión actual de WhatsApp Web (si es vieja, WhatsApp cierra con 405). Igual que en MamboProyec.
+const RESPALDO = [2, 3000, 1056665813] // solo si no se puede leer la actual
+
+async function versionWA() {
+  // WA_VERSION=2.3000.xxxxxxxxxx permite forzarla desde Render sin tocar código
+  const fija = process.env.WA_VERSION?.split('.').map(Number)
+  if (fija?.length === 3 && fija.every(Number.isFinite)) return fija
+  try {
+    const res = await fetch('https://web.whatsapp.com/sw.js', {
+      headers: {
+        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+        'sec-fetch-site': 'none',
+        accept: '*/*'
+      },
+      signal: AbortSignal.timeout(10_000)
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const rev = (await res.text()).match(/\\?"client_revision\\?":\s*(\d+)/)?.[1]
+    if (!rev) throw new Error('sw.js sin client_revision')
+    logger.info(`Versión de WhatsApp Web: 2.3000.${rev}`)
+    return [2, 3000, Number(rev)]
+  } catch (err) {
+    logger.warn(`No pude leer la versión de WhatsApp (${err.message}), uso ${RESPALDO.join('.')}`)
+    return RESPALDO
+  }
+}
+
 export async function connect() {
   await claimSession()
   let { state, saveCreds } = await useMongoAuthState()
@@ -92,22 +118,11 @@ export async function connect() {
     }
   }
 
-  // WA_FETCH_VERSION=false -> usa la versión interna de la librería (útil si WhatsApp responde 405)
-  let version
-  if (process.env.WA_FETCH_VERSION !== 'false') {
-    try {
-      ;({ version } = await fetchLatestBaileysVersion())
-      logger.info(`Versión de WhatsApp Web: ${version.join('.')}`)
-    } catch (err) {
-      logger.warn(`No pude obtener la última versión (${err.message}), uso la de la librería`)
-    }
-  } else {
-    logger.info('Usando la versión interna de la librería')
-  }
+  const version = await versionWA()
 
   const silent = pino({ level: 'silent' })
   const sock = makeWASocket({
-    ...(version ? { version } : {}),
+    version,
     logger: silent,
     auth: {
       creds: state.creds,
@@ -192,7 +207,7 @@ export async function connect() {
         fails405++
         if (fails405 >= 4) {
           logger.error('WhatsApp rechaza la conexión (405) una y otra vez. Me detengo para no empeorarlo.')
-          logger.error('Prueba: 1) WA_FETCH_VERSION=false npm start  2) npm install  3) otra red o espera 30 min')
+          logger.error('Prueba: pon WA_VERSION en Render o espera 30 min')
           process.exit(1)
         }
       }
