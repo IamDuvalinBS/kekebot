@@ -14,9 +14,9 @@ const DEFAULTS = {
   OWNERS: '', // números owner separados por coma
   PREFIXES: ['.', '!', '#', '/', '$'], // el primero es el principal (se muestra en el menú)
   BOT_TZ: 'America/Mexico_City',
-  GEMINI_API_KEY: '', // clave de Google AI Studio (opcional). Mejor ponla como variable de entorno, no aquí
+  GEMINI_API_KEY: 'AQ.Ab8RN6LC_yx6mepOZnS_kJx_yXqzHcq_ty8-gK4YfrJjeLoTIw', // clave de Google AI Studio (opcional). Mejor ponla como variable de entorno, no aquí
   GEMINI_MODEL: '', // opcional: fuerza un modelo de Gemini. Vacío = elige uno solo
-  GROQ_API_KEY: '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', // clave de console.groq.com (empieza con gsk_). Si existe, la IA usa Groq en vez de Gemini. Mejor como variable de entorno
+  GROQ_API_KEY: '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', // clave de console.groq.com (empieza con gsk_). Si existe, la IA usa Groq en vez de Gemini. Mejor como variable de entorno
   GROQ_MODEL: 'openai/gpt-oss-120b', // opcional: fuerza un modelo de Groq. Vacío = llama-3.3-70b-versatile (y llama-3.1-8b-instant de respaldo)
 }
 
