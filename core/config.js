@@ -17,6 +17,7 @@ const DEFAULTS = {
   GEMINI_API_KEY: 'AQ.Ab8RN6LC_yx6mepOZnS_kJx_yXqzHcq_ty8-gK4YfrJjeLoTIw', // clave de Google AI Studio (opcional). Mejor ponla como variable de entorno, no aquí
   GEMINI_MODEL: '', // opcional: fuerza un modelo de Gemini. Vacío = elige uno solo
   GROQ_API_KEY: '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', // clave de console.groq.com (empieza con gsk_). Si existe, la IA usa Groq en vez de Gemini. Mejor como variable de entorno
+  DEPLOY_HOOK: '', // URL "Deploy Hook" de Render (Settings > Deploy Hook). La usa el comando .update en Render
   GROQ_MODEL: 'openai/gpt-oss-120b', // opcional: fuerza un modelo de Groq. Vacío = llama-3.3-70b-versatile (y llama-3.1-8b-instant de respaldo)
 }
 
@@ -51,6 +52,7 @@ export const config = {
   mongoUri: MONGO_URI, // fija: ignora la variable de entorno MONGO_URI
   dbName: env('DB_NAME'),
   timezone: env('BOT_TZ'),
+  deployHook: env('DEPLOY_HOOK').trim(),
   geminiKey: env('GEMINI_API_KEY').trim(),
   geminiModel: env('GEMINI_MODEL').trim(),
   groqKey: env('GROQ_API_KEY').trim(),
