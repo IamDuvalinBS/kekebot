@@ -80,6 +80,10 @@ const chatSchema = new Schema({
   aiOff: { type: Boolean, default: false }, // IA apagada en este grupo (.ia off)
   antilink: { type: Boolean, default: false }, // expulsa a quien mande enlaces de otros grupos (.antilink on)
   nsfw: { type: Boolean, default: false }, // reacciones NSFW activas en este grupo (.nsfw on)
+  welcome: { type: Boolean, default: false }, // bienvenida activa (.welcome on)
+  goodbye: { type: Boolean, default: false }, // despedida activa (.goodbye on)
+  welcomeText: { type: String, default: undefined }, // mensaje de bienvenida personalizado (.setwelcome)
+  goodbyeText: { type: String, default: undefined }, // mensaje de despedida personalizado (.setgoodbye)
   muted: { type: [String], default: undefined },
   banned: { type: [String], default: undefined }
 })

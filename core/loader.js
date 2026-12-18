@@ -9,7 +9,8 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
 export const registry = {
   commands: new Map(), // nombre/alias -> plugin
   plugins: [], // plugins únicos con comando
-  befores: [] // plugins con hook before()
+  befores: [], // plugins con hook before()
+  groupUpdates: [] // plugins con hook groupUpdate(sock, update): entradas y salidas del grupo
 }
 
 function* walk(dir) {
@@ -24,6 +25,7 @@ export async function loadPlugins() {
   const commands = new Map()
   const plugins = []
   const befores = []
+  const groupUpdates = []
   const stamp = Date.now()
 
   for (const file of walk(SRC)) {
@@ -34,6 +36,7 @@ export async function loadPlugins() {
       for (const plugin of Array.isArray(exported) ? exported : [exported]) {
         plugin.category ??= path.basename(path.dirname(file))
         if (typeof plugin.before === 'function') befores.push(plugin)
+        if (typeof plugin.groupUpdate === 'function') groupUpdates.push(plugin)
         if (plugin.name) {
           plugins.push(plugin)
           for (const n of [plugin.name, ...(plugin.aliases || [])]) commands.set(n.toLowerCase(), plugin)
@@ -47,6 +50,7 @@ export async function loadPlugins() {
   registry.commands = commands
   registry.plugins = plugins
   registry.befores = befores
+  registry.groupUpdates = groupUpdates
   logger.info(`${plugins.length} comandos cargados`)
 }
 

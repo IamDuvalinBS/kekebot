@@ -16,6 +16,7 @@ import { handleMessage } from './handler.js'
 import { dropGroup, norm } from './utils.js'
 import { getChat } from './database.js'
 import { status } from './server.js'
+import { registry } from './loader.js'
 
 export let currentSock = null
 const msgRetryCounterCache = new Map() // reintentos de descifrado (evita bucles de mensajes)
@@ -251,6 +252,13 @@ export async function connect() {
       }
     } catch (err) {
       logger.warn(`No pude sacar a un baneado: ${err.message}`)
+    }
+  })
+
+  // Entradas y salidas del grupo (bienvenida, despedida...): cada plugin con groupUpdate() se entera
+  sock.ev.on('group-participants.update', async update => {
+    for (const p of registry.groupUpdates) {
+      try { await p.groupUpdate(sock, update) } catch (err) { logger.warn(`groupUpdate: ${err.message}`) }
     }
   })
 
