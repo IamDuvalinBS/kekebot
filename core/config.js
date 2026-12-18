@@ -23,9 +23,9 @@ const DEFAULTS = {
 
 // ═════════ BOTONES DEL MENÚ (dejas vacío = ese botón no aparece) ═════════
 const LINKS = {
-  channel: '', // 📢 CANAL OFICIAL
+  channel: 'https://whatsapp.com/channel/0029Vb9mrIOChq6L7AS9tw2q', // 📢 CANAL OFICIAL
   community: 'https://chat.whatsapp.com/DnWYpCBy9Eh1jTNiCSZ3LG', // 🧸 Comunidad
-  group: '', // 🌺 Grupo oficial
+  group: 'https://chat.whatsapp.com/Lj5Mucfb2xGIrITsPVjFeF?s=cl&p=a&iam=2', // 🌺 Grupo oficial
   web: '' // ⚙️ Nuestra página
 }
 const SIGNATURE = '~ Team Keke 💚 ˓ˋ🐱ˊ˒' // firma que sale bajo el título del menú
