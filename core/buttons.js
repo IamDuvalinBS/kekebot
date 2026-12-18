@@ -32,6 +32,12 @@ export function botonesDelMenu() {
     .map(([texto, url]) => urlBtn(texto, url))
 }
 
+// Un solo botón que abre el canal oficial (bienvenida, despedida...)
+export function botonCanal(texto = '💬 Mensaje') {
+  const url = normalizarUrl(config.links.channel)
+  return url ? [urlBtn(texto, url)] : []
+}
+
 export function parametrosDelDesplegable(botones) {
   if (botones.length <= BOTONES_FUERA_DEL_DESPLEGABLE + 1) return ''
   return JSON.stringify({

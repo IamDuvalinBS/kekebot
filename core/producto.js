@@ -67,8 +67,7 @@ export async function enviarProducto(sock, jid, { imagen, titulo, descripcion = 
  * Menú: la misma tarjeta + botones de redes en desplegable, reenviado desde "canal".
  * Devuelve true si se envió.
  */
-export async function enviarMenuConBotones(sock, jid, { texto, foto, footer = '', mentions = [], quoted }) {
-  const botones = botonesDelMenu()
+export async function enviarMenuConBotones(sock, jid, { texto, foto, footer = '', mentions = [], quoted, botones = botonesDelMenu() }) {
   if (!lib.proto || !botones.length) return false
   try {
     const nombre = config.botName.toUpperCase()
