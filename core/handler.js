@@ -3,6 +3,7 @@ import { config } from './config.js'
 import { registry } from './loader.js'
 import { getUser, getChat } from './database.js'
 import { denied } from './style.js'
+import { isCmdBanned, findFunado } from './bans.js'
 import { unwrapMessage, getGroup, isSame, isDueno as esDueno, isOwner as esOwner, idsOf } from './utils.js'
 
 // Un comando a la vez por usuario en economía/gacha/perfil: evita cobrar doble (.daily, .bj, etc.)
@@ -78,12 +79,18 @@ export async function handleMessage(sock, msg) {
     cmd, command: name, usedPrefix: prefix, args, text: args.join(' ')
   }
 
+  // Funado (.funar): no puede usar nada. La moderación de grupos (mute, antilink) sí le aplica.
+  const funado = !isOwner && Boolean(await findFunado([...ids, msg.key.remoteJidAlt]))
+
   // Hooks sin comando (afk, mute, AceptarKeke...). Si devuelven true, se corta.
   for (const p of registry.befores) {
+    if (funado && p.category !== 'grupos') continue
     if (await p.before(ctx)) return
   }
 
   if (!cmd) return
+  if (funado) return reply(denied('Estás funado, no puedes usar el bot'))
+  if (await isCmdBanned(cmd.name)) return reply(denied('Ese comando anda baneado por un owner'))
 
   // ───── Flags del plugin ─────
   if (cmd.dueno && !isDueno) return reply(denied('Solo mis dueños pueden usar este comando'))
