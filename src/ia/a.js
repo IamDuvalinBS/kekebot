@@ -3,6 +3,7 @@
 //   • te escriben por privado (cualquier mensaje sin comando)
 //   • en grupos: dicen "keke", mencionan al bot o responden a un mensaje suyo de IA
 // Necesita GEMINI_API_KEY (variable de entorno o core/config.js).
+import { isCmdBanned } from '../../core/bans.js'
 import { config } from '../../core/config.js'
 import { registry } from '../../core/loader.js'
 import { User, getUser, updateChat } from '../../core/database.js'
@@ -104,6 +105,7 @@ async function runAction(ctx, name, rawArgs) {
   const { sock, from, sender, isGroup, isOwner, reply } = ctx
   const plugin = ACTIONS[name] ? registry.commands.get(name) : null
   if (!plugin) return null // acción inventada o no permitida: se ignora
+  if (await isCmdBanned(plugin.name)) return 'Ese comando anda baneado por un owner'
 
   if (plugin.group && !isGroup) return 'Eso solo lo puedo hacer en grupos 😸'
   let isAdmin = false
