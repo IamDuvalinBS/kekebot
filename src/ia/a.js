@@ -270,7 +270,7 @@ async function geminiOnce(contents, maxOutputTokens, system = persona(), tempera
         generationConfig: { temperature, maxOutputTokens, ...(withThinking ? noThinking(name) : {}) },
         contents: contents.map(({ role, parts }) => ({ role, parts }))
       }),
-      signal: AbortSignal.timeout(25_000)
+      signal: AbortSignal.timeout(20_000)
     })
 
   let res
@@ -278,6 +278,13 @@ async function geminiOnce(contents, maxOutputTokens, system = persona(), tempera
     res = await send(true)
     if (res.status === 400 && Object.keys(noThinking(name)).length) res = await send(false)
   } catch (err) {
+    // Modelo lento: se aparta 5 minutos y se prueba con otro
+    if (err.name === 'TimeoutError' && !config.geminiModel) {
+      failedModels.add(name)
+      setTimeout(() => failedModels.delete(name), 5 * 60_000).unref()
+      model = { name: null, until: 0 }
+      throw new IAError('model', `${name} tardó demasiado`)
+    }
     throw new IAError(err.name === 'TimeoutError' ? 'timeout' : 'net', err.message)
   }
 
@@ -398,7 +405,7 @@ async function gemini(contents, maxOutputTokens, system = persona(), temperature
     try {
       return await groq(contents, maxOutputTokens, system, temperature)
     } catch (err) {
-      if (!config.geminiKey || !['key', 'quota', 'model'].includes(err?.kind)) throw err
+      if (!config.geminiKey || !['key', 'quota', 'model', 'timeout', 'net', 'http'].includes(err?.kind)) throw err
       logger.error(`[ia] Groq falló, uso Gemini: ${err.message}`)
       groqFail = err.message
     }
