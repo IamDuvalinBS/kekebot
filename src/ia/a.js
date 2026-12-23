@@ -385,7 +385,15 @@ async function groq(contents, maxOutputTokens, system, temperature = 0.85) {
 }
 
 async function gemini(contents, maxOutputTokens, system = persona(), temperature = 0.85) {
-  if (config.groqKey) return groq(contents, maxOutputTokens, system, temperature) // si hay key de Groq, se usa Groq
+  // Si hay key de Groq se usa Groq; si falla la key, la cuota o el modelo, Gemini queda de respaldo
+  if (config.groqKey) {
+    try {
+      return await groq(contents, maxOutputTokens, system, temperature)
+    } catch (err) {
+      if (!config.geminiKey || !['key', 'quota', 'model'].includes(err?.kind)) throw err
+      logger.error(`[ia] Groq falló, uso Gemini: ${err.message}`)
+    }
+  }
   let last
   for (let i = 0; i < 4; i++) {
     try {
