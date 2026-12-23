@@ -290,6 +290,13 @@ async function geminiOnce(contents, maxOutputTokens, system = persona(), tempera
       model = { name: null, until: 0 }
       throw new IAError('model', `${name} no existe (${body})`)
     }
+    // Modelo saturado (500/503): se aparta 5 minutos y se prueba con otro
+    if ([500, 503].includes(res.status) && !config.geminiModel) {
+      failedModels.add(name)
+      setTimeout(() => failedModels.delete(name), 5 * 60_000).unref()
+      model = { name: null, until: 0 }
+      throw new IAError('model', `${name} saturado (${res.status})`)
+    }
     const kind = res.status === 429 ? 'quota' : [400, 401, 403].includes(res.status) && /API key|PERMISSION|UNAUTHENTICATED|expired|invalid/i.test(body) ? 'key' : 'http'
     throw new IAError(kind, `Gemini ${res.status} (${name}): ${body}`)
   }
