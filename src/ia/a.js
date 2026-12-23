@@ -386,12 +386,14 @@ async function groq(contents, maxOutputTokens, system, temperature = 0.85) {
 
 async function gemini(contents, maxOutputTokens, system = persona(), temperature = 0.85) {
   // Si hay key de Groq se usa Groq; si falla la key, la cuota o el modelo, Gemini queda de respaldo
+  let groqFail
   if (config.groqKey) {
     try {
       return await groq(contents, maxOutputTokens, system, temperature)
     } catch (err) {
       if (!config.geminiKey || !['key', 'quota', 'model'].includes(err?.kind)) throw err
       logger.error(`[ia] Groq falló, uso Gemini: ${err.message}`)
+      groqFail = err.message
     }
   }
   let last
@@ -403,6 +405,8 @@ async function gemini(contents, maxOutputTokens, system = persona(), temperature
       if (err?.kind !== 'model') throw err // solo se reintenta si el modelo no está disponible
     }
   }
+  // Se muestran los dos errores para saber cuál clave falla
+  if (groqFail && last) last.message = `Groq: ${groqFail.slice(0, 150)} | Gemini: ${last.message}`
   throw last
 }
 
