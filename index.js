@@ -7,6 +7,7 @@ import { connectDB } from './core/database.js'
 import { loadPlugins, watchPlugins } from './core/loader.js'
 import { startServer, stopServer } from './core/server.js'
 import { connect, currentSock } from './core/connection.js'
+import { vaciarSesionesSubs } from './core/subbots.js'
 
 process.on('unhandledRejection', err => logger.error(err, 'unhandledRejection'))
 process.on('uncaughtException', err => logger.error(err, 'uncaughtException'))
@@ -25,6 +26,7 @@ async function shutdown(signal) {
   logger.info(`${signal}: cerrando...`)
   setTimeout(() => process.exit(0), 8000).unref() // tope por si algo se cuelga
   try { currentSock?.end?.(undefined) } catch {}
+  await vaciarSesionesSubs()
   await stopServer()
   await mongoose.disconnect().catch(() => {})
   process.exit(0)
