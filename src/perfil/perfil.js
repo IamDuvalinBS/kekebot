@@ -2,6 +2,7 @@ import { card } from '../../core/style.js'
 import { config } from '../../core/config.js'
 import { fmt, fetchBuffer, getTarget, tag, fmtDate, nowInTz } from '../../core/utils.js'
 import { getUser, Pfp, Waifu } from '../../core/database.js'
+import { nivelDe } from '../../core/xp.js'
 
 // Días que faltan para el próximo cumpleaños ('DD/MM')
 function birthdayInfo(bday) {
@@ -26,6 +27,7 @@ export default {
 
     const fields = [['Usuario', tag(target), '👤']]
     if (u.name) fields.push(['Nombre', u.name, '✨'])
+    fields.push(['Nivel', `${nivelDe(u.xp)} (${u.xp || 0} XP)`, '⭐'])
     fields.push(['Bio', u.bio || 'Sin bio', '📝'])
     if (u.birthday) fields.push(['Cumple', birthdayInfo(u.birthday), '🎂'])
     fields.push(
