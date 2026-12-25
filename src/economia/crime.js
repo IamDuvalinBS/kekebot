@@ -1,6 +1,7 @@
 import { card, cooldownCard, money } from '../../core/style.js'
 import { rand, pick } from '../../core/utils.js'
 import { cooldownLeft, setCooldown, withBuff } from '../../core/economy.js'
+import { darXp } from '../../core/xp.js'
 
 const COOLDOWN = 15 * 60_000
 const SUCCESS_RATE = 0.55
@@ -20,7 +21,8 @@ export default {
   name: 'crime',
   aliases: ['crimen', 'delito', 'robarbanco'],
   description: 'Arriesga todo por Kekecoins',
-  async run({ user, reply }) {
+  async run(ctx) {
+    const { user, reply } = ctx
     const left = cooldownLeft(user, 'crime')
     if (left) return reply(cooldownCard('CRIME', left, '¡La policía te vigila!'))
 
@@ -36,7 +38,9 @@ export default {
         ['Ganaste', money(total, '+'), '🪙']
       ]
       if (buff) fields.push(['Bufo', `+${Math.round(buff * 100)}%`, '🧥'])
-      return reply(card({ title: 'CRIME', intro: '¡Saliste impune!', fields, outro: 'QUE NADIE SE ENTERE' }))
+      fields.push(['XP', '+35', '✨'])
+      await reply(card({ title: 'CRIME', intro: '¡Saliste impune!', fields, outro: 'QUE NADIE SE ENTERE' }))
+      return darXp(ctx, 35)
     }
 
     const fine = Math.min(user.coins, rand(...FINE))
@@ -46,9 +50,10 @@ export default {
       card({
         title: 'CRIME',
         intro: '¡Te atraparon!',
-        fields: [['Multa', money(fine, '-'), '🚓']],
+        fields: [['Multa', money(fine, '-'), '🚓'], ['XP', '+10', '✨']],
         outro: 'LA PRÓXIMA SERÁ MEJOR'
       })
     )
+    await darXp(ctx, 10)
   }
 }

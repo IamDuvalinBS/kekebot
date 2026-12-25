@@ -1,6 +1,7 @@
 import { card, cooldownCard, money } from '../../core/style.js'
 import { rand, pickWeighted } from '../../core/utils.js'
 import { cooldownLeft, setCooldown, withBuff } from '../../core/economy.js'
+import { darXp } from '../../core/xp.js'
 
 const COOLDOWN = 20 * 60_000
 const ORES = [
@@ -15,7 +16,8 @@ export default {
   name: 'mine',
   aliases: ['minar', 'mina', 'picar'],
   description: 'Mina minerales y véndelos',
-  async run({ user, reply }) {
+  async run(ctx) {
+    const { user, reply } = ctx
     const left = cooldownLeft(user, 'mine')
     if (left) return reply(cooldownCard('MINE', left, '¡Tu pico está descansando!'))
 
@@ -30,7 +32,9 @@ export default {
       ['Recompensa', money(total, '+'), '🪙']
     ]
     if (buff) fields.push(['Bufo', `+${Math.round(buff * 100)}%`, '🧥'])
+    fields.push(['XP', '+30', '✨'])
 
     await reply(card({ title: 'MINE', intro: '¡Encontraste algo en la mina!', fields, outro: 'SIGUE CAVANDO' }))
+    await darXp(ctx, 30)
   }
 }

@@ -1,6 +1,7 @@
 import { card, cooldownCard, money } from '../../core/style.js'
 import { rand, pick } from '../../core/utils.js'
 import { cooldownLeft, setCooldown, withBuff } from '../../core/economy.js'
+import { darXp } from '../../core/xp.js'
 
 const COOLDOWN = 10 * 60_000
 
@@ -27,7 +28,8 @@ export default {
   name: 'work',
   aliases: ['w', 'trabajar', 'trabajo', 'chambear'],
   description: 'Trabaja para ganar Kekecoins',
-  async run({ user, reply }) {
+  async run(ctx) {
+    const { user, reply } = ctx
     const left = cooldownLeft(user, 'work')
     if (left) return reply(cooldownCard('WORK', left, '¡Aún estás cansado!'))
 
@@ -42,7 +44,9 @@ export default {
       ['Recompensa', money(total, '+'), '🪙']
     ]
     if (buff) fields.push(['Bufo', `+${Math.round(buff * 100)}%`, '🧥'])
+    fields.push(['XP', '+25', '✨'])
 
     await reply(card({ title: 'WORK', intro: '¡Terminaste tu jornada!', fields, outro: 'SIGUE ASÍ, CAMPEÓN' }))
+    await darXp(ctx, 25)
   }
 }
