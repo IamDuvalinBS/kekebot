@@ -3,6 +3,7 @@ import { config } from '../../core/config.js'
 import { t, v, LINE, BOX_TOP, BOX_BOTTOM, SEPARATORS, STARS } from '../../core/style.js'
 import { fmt } from '../../core/utils.js'
 import { estadoPremium } from '../../core/web.js'
+import { nivelDe } from '../../core/xp.js'
 import { enviarMenuConBotones, enviarProducto } from '../../core/producto.js'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -66,6 +67,7 @@ export default {
       `${t('INFO DEL BOT')}✨`,
       `⁺₊✧ ${t('Nombre')} : ${v(config.botName)}`,
       `⁺₊✧ ${t('Estado')} : ${v(esPremium ? 'Premium' : 'Gratis')} ${esPremium ? '👑' : ''}`.trimEnd(),
+      `⁺₊✧ ${t('Nivel')} : ${v(nivelDe(user.xp))} ⭐`,
       `⁺₊✧ ${t('Usuario')} : ${v('@' + number)}`,
       `⁺₊✧ ${t('En mano')} : ${v(fmt(user.coins))} ${config.currencyEmoji}`,
       `⁺₊✧ ${t('En banco')} : ${v(fmt(user.bank || 0))} 🏦`,
