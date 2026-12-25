@@ -21,8 +21,7 @@ export default {
     if (!Number.isInteger(cantidad) || cantidad < 1 || !destino) {
       return reply(usage('SPAM', `${p}spam <cantidad> <tu número>`, `${p}spam 10 525512345678`))
     }
-    if (!phone) return reply(denied('No puedo ver tu número, así que no puedo confirmar que es tuyo'))
-    if (!mismoNumero(destino, phone)) return reply(denied('Solo puedes usarlo con tu propio número'))
+    if (!phone) return reply(denied('No puedo ver tu número, así que no puedo confirmar que es tuyo')
     if (cantidad > MAX) return reply(denied(`El máximo es ${MAX} mensajes`))
 
     const sub = await subDeNumero(phone)
@@ -34,7 +33,7 @@ export default {
     ultimo.set(sub.numero, Date.now())
 
     const propio = `${sub.sock.user.id.split('@')[0].split(':')[0]}@s.whatsapp.net`
-    let enviados = 0
+    let enviados = 01
     try {
       for (; enviados < cantidad; enviados++) {
         await sub.sock.sendMessage(propio, { text: `💥 Spam ${enviados + 1}/${cantidad}` })
