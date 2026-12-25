@@ -24,6 +24,7 @@ const userSchema = new Schema(
       reason: { type: String, default: '' }
     },
     premium: { type: Boolean, default: false },
+    xp: { type: Number, default: 0 },
     streak: { type: Number, default: 0 },
     lastDaily: { type: Number, default: 0 },
     lastNavidad: { type: Number, default: 0 }, // año en que reclamó

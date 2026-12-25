@@ -4,6 +4,7 @@ import { registry } from './loader.js'
 import { getUser, getChat } from './database.js'
 import { denied } from './style.js'
 import { estadoPremium, avisoPremium } from './web.js'
+import { xpPorComando } from './xp.js'
 import { isCmdBanned, findFunado } from './bans.js'
 import { unwrapMessage, getGroup, isSame, isDueno as esDueno, isOwner as esOwner, idsOf } from './utils.js'
 
@@ -142,4 +143,6 @@ export async function handleMessage(sock, msg) {
 
   if (['economia', 'gacha', 'perfil'].includes(cmd.category)) await inQueue(sender, run)
   else await run()
+
+  await xpPorComando(ctx)
 }
