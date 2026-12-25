@@ -2,6 +2,7 @@ import { registry } from '../../core/loader.js'
 import { config } from '../../core/config.js'
 import { t, v, LINE, BOX_TOP, BOX_BOTTOM, SEPARATORS, STARS } from '../../core/style.js'
 import { fmt } from '../../core/utils.js'
+import { estadoPremium } from '../../core/web.js'
 import { enviarMenuConBotones, enviarProducto } from '../../core/producto.js'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -32,6 +33,8 @@ const CATEGORIES = {
   gacha: 'GACHA',
   descargas: 'DESCARGAS 📥',
   nsfw: 'NSFW 🔞',
+  premium: 'PREMIUM 👑',
+  subbots: 'SUBBOTS 🤖',
   admin: 'ADMINISTRACIÓN 👮',
   musica: 'MUSICA'
 }
@@ -40,7 +43,8 @@ export default {
   name: 'menu',
   aliases: ['help', 'ayuda', 'comandos', 'cmds', 'm'],
   description: 'Ver este menú',
-  async run({ sock, from, msg, reply, number, sender, user }) {
+  async run({ sock, from, msg, reply, number, sender, phone, isOwner, user }) {
+    const esPremium = isOwner || (await estadoPremium(phone)).premium
     const groups = {}
     for (const p of registry.plugins) {
       if (p.hidden) continue
@@ -61,7 +65,7 @@ export default {
       BOX_TOP,
       `${t('INFO DEL BOT')}✨`,
       `⁺₊✧ ${t('Nombre')} : ${v(config.botName)}`,
-      `⁺₊✧ ${t('Estado')} : ${v(user.premium ? 'Premium' : 'Gratis')} ${user.premium ? '👑' : ''}`.trimEnd(),
+      `⁺₊✧ ${t('Estado')} : ${v(esPremium ? 'Premium' : 'Gratis')} ${esPremium ? '👑' : ''}`.trimEnd(),
       `⁺₊✧ ${t('Usuario')} : ${v('@' + number)}`,
       `⁺₊✧ ${t('En mano')} : ${v(fmt(user.coins))} ${config.currencyEmoji}`,
       `⁺₊✧ ${t('En banco')} : ${v(fmt(user.bank || 0))} 🏦`,

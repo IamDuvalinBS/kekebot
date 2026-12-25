@@ -7,6 +7,7 @@ import mongoose from 'mongoose'
 import { config } from '../../core/config.js'
 import { logger } from '../../core/logger.js'
 import { currentSock } from '../../core/connection.js'
+import { vaciarSesionesSubs } from '../../core/subbots.js'
 
 const exec = promisify(execFile)
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -24,6 +25,7 @@ const short = s => String(s).trim().split('\n').slice(-6).join('\n').slice(0, 60
 async function restart() {
   setTimeout(() => process.exit(RESTART_EXIT), 6000).unref() // tope por si algo se cuelga
   await new Promise(r => setTimeout(r, 1500)) // deja salir el último mensaje
+  await vaciarSesionesSubs()
   try { currentSock?.end?.(undefined) } catch {}
   await mongoose.disconnect().catch(() => {})
   process.exit(RESTART_EXIT)
