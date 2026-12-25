@@ -3,6 +3,7 @@ import { config } from './config.js'
 import { registry } from './loader.js'
 import { getUser, getChat } from './database.js'
 import { denied } from './style.js'
+import { estadoPremium, avisoPremium } from './web.js'
 import { isCmdBanned, findFunado } from './bans.js'
 import { unwrapMessage, getGroup, isSame, isDueno as esDueno, isOwner as esOwner, idsOf } from './utils.js'
 
@@ -25,6 +26,15 @@ function getText(msg) {
   )
 }
 
+// Varios bots (principal + subbots) en el mismo grupo reciben cada mensaje: solo uno lo atiende
+const vistos = new Set()
+function yaAtendido(key) {
+  if (vistos.has(key)) return true
+  vistos.add(key)
+  if (vistos.size > 2000) vistos.delete(vistos.values().next().value)
+  return false
+}
+
 export async function handleMessage(sock, msg) {
   if (!msg.message) return
   msg.message = unwrapMessage(msg.message) || msg.message
@@ -38,6 +48,7 @@ export async function handleMessage(sock, msg) {
   if (!from || from === 'status@broadcast') return
 
   const isGroup = from.endsWith('@g.us')
+  if (isGroup && msg.key.id && yaAtendido(`${from}|${msg.key.id}`)) return
   const sender = fromMe
     ? jidNormalizedUser(sock.user?.id || from)
     : jidNormalizedUser(msg.key.participant || from)
@@ -52,8 +63,15 @@ export async function handleMessage(sock, msg) {
       if (part) ids = [...ids, ...idsOf(part)]
     } catch {}
   }
-  const isDueno = fromMe || ids.some(esDueno)
+  // En un subbot, lo que escribe su propio número NO lo convierte en dueño del bot
+  const isDueno = (fromMe && !sock.esSubbot) || ids.some(esDueno)
   const isOwner = isDueno || ids.some(esOwner)
+
+  // Número de teléfono real de quien escribe (null si WhatsApp solo manda el @lid)
+  const alt = !fromMe && !isGroup ? msg.key.remoteJidAlt : null
+  if (alt) ids.push(alt)
+  const conNumero = ids.find(i => i.endsWith('@s.whatsapp.net'))
+  const phone = conNumero ? conNumero.split('@')[0].split(':')[0] : null
 
   // ───── Comando (si lo hay) ─────
   const prefix = config.prefixes.find(p => body.startsWith(p))
@@ -76,7 +94,7 @@ export async function handleMessage(sock, msg) {
 
   const ctx = {
     sock, msg, from, sender, number, body, isGroup, isOwner, isDueno, reply, config, chat,
-    cmd, command: name, usedPrefix: prefix, args, text: args.join(' ')
+    ids, phone, cmd, command: name, usedPrefix: prefix, args, text: args.join(' ')
   }
 
   // Funado (.funar): no puede usar nada. La moderación de grupos (mute, antilink) sí le aplica.
@@ -85,6 +103,8 @@ export async function handleMessage(sock, msg) {
   // Hooks sin comando (afk, mute, AceptarKeke...). Si devuelven true, se corta.
   for (const p of registry.befores) {
     if (funado && p.category !== 'grupos') continue
+    // En los subbots la IA no contesta sola: respondería a los contactos de quien lo vinculó
+    if (sock.esSubbot && p.category === 'ia') continue
     if (await p.before(ctx)) return
   }
 
@@ -97,6 +117,11 @@ export async function handleMessage(sock, msg) {
   if (cmd.owner && !isOwner) return reply(denied('Solo mi owner puede usar este comando'))
   if (cmd.group && !isGroup) return reply(denied('Este comando solo funciona en grupos'))
   if (cmd.private && isGroup) return reply(denied('Este comando solo funciona en privado'))
+
+  if (cmd.premium && !isOwner) {
+    const estado = await estadoPremium(phone)
+    if (!estado.premium) return reply(denied(avisoPremium(estado, prefix)))
+  }
 
   if (cmd.admin || cmd.botAdmin) {
     if (!isGroup) return reply(denied('Este comando solo funciona en grupos'))
