@@ -4,7 +4,7 @@ import { User } from '../../core/database.js'
 
 export default {
   name: 'retirar',
-  aliases: ['with', 'withdraw', 'retiro', 'sacar', 'wd'],
+  aliases: ['r', 'with', 'withdraw', 'retiro', 'sacar', 'wd'],
   description: 'Saca dinero del banco (retirar all / cantidad)',
   async run({ args, user, sender, reply, usedPrefix: p }) {
     const bank = user.bank || 0
