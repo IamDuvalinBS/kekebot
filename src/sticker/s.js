@@ -25,22 +25,7 @@ async function media(msg) {
 const opciones = msg => ({ autor: msg.pushName || 'KEKE' })
 const enviar = (sock, from, msg, sticker) => sock.sendMessage(from, { sticker, isAnimated: esAnimado(sticker) }, { quoted: msg })
 
-async function conAudio({ sock, msg, from, sender, reply, usedPrefix: p }) {
-  const id = `${from}|${sender}`
-  for (const [k, v] of pendientes) if (Date.now() - v.at > ESPERA) pendientes.delete(k)
-  const { q, key } = contexto(msg)
-  const audioRaw = q?.audioMessage ? await bajar(key, q) : null
-  const img = (await media(msg)) || (audioRaw && pendientes.get(id)?.buffer)
-  if (!img) return reply(`🎧 Responde a un video con *${p}saudio*, o a una imagen/sticker y después a un audio con *${p}saudio*.`)
-
-  let audio = null
-  if (audioRaw) audio = await prepararAudio(audioRaw)
-  else if (esVideo(img)) audio = await prepararAudio(img).catch(() => null)
-  if (!audio) {
-    pendientes.set(id, { buffer: img, at: Date.now() })
-    while (pendientes.size > 20) pendientes.delete(pendientes.keys().next().value)
-    return reply(`🎧 Guardado. Ahora responde a un *audio* con *${p}saudio* (máx. ${MAX_SEG} s, tienes 3 minutos).`)
-  }
+async function armar({ sock, msg, from, reply }, img, audio) {
   const sticker = await crearSticker(img, { ...opciones(msg), segundos: audio.seconds })
   try {
     await enviarStickerConAudio({ sock, from, msg, sticker, audio })
@@ -49,6 +34,26 @@ async function conAudio({ sock, msg, from, sender, reply, usedPrefix: p }) {
     await enviar(sock, from, msg, sticker)
     await reply('⚠️ No pude adjuntar el audio; te mandé el sticker sin sonido.')
   }
+}
+
+async function conAudio(ctx) {
+  const { sock, msg, from, sender, reply, usedPrefix: p } = ctx
+  const id = `${from}|${sender}`
+  for (const [k, v] of pendientes) if (Date.now() - v.at > ESPERA) pendientes.delete(k)
+  const { q, key } = contexto(msg)
+  const audioRaw = q?.audioMessage ? await bajar(key, q) : null
+  const img = (await media(msg)) || (audioRaw && pendientes.get(id)?.buffer)
+  if (!img) return reply(`🎧 Responde a un sticker, imagen o video con *${p}saudio*.`)
+
+  let audio = null
+  if (audioRaw) audio = await prepararAudio(audioRaw)
+  else if (esVideo(img)) audio = await prepararAudio(img).catch(() => null)
+  if (!audio) {
+    pendientes.set(id, { buffer: img, at: Date.now() })
+    while (pendientes.size > 20) pendientes.delete(pendientes.keys().next().value)
+    return reply(`🎧 Guardado. Ahora manda una *nota de voz o audio* (máx. ${MAX_SEG} s, tienes 3 minutos).`)
+  }
+  await armar(ctx, img, audio)
   pendientes.delete(id)
 }
 
@@ -114,6 +119,20 @@ export default [
       })
       await sock.sendMessage(from, { image }, { quoted: msg })
     })
+  },
+  {
+    // Audio o nota de voz de alguien con un sticker en espera (.saudio)
+    category: 'sticker',
+    async before(ctx) {
+      const { msg, from, sender } = ctx
+      if (!msg.message.audioMessage) return false
+      const id = `${from}|${sender}`
+      const espera = pendientes.get(id)
+      if (!espera || Date.now() - espera.at > ESPERA) return false
+      pendientes.delete(id) // se quita ya, para no crear dos con audios seguidos
+      await seguro(async () => armar(ctx, espera.buffer, await prepararAudio(await bajar(msg.key, msg.message))))(ctx)
+      return true
+    }
   },
   {
     // Se activa al mandar un sticker registrado
