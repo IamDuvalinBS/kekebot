@@ -26,6 +26,7 @@ const opciones = msg => ({ autor: msg.pushName || 'KEKE' })
 const enviar = (sock, from, msg, sticker) => sock.sendMessage(from, { sticker, isAnimated: esAnimado(sticker) }, { quoted: msg })
 
 async function armar({ sock, msg, from, reply }, img, audio) {
+  reply('⏳ Tu sticker se está generando, espera un momento...').catch(() => {})
   const sticker = await crearSticker(img, { ...opciones(msg), segundos: audio.seconds })
   try {
     await enviarStickerConAudio({ sock, from, msg, sticker, audio })
