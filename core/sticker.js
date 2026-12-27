@@ -82,7 +82,9 @@ export async function crearSticker(buffer, { pack = '💚 KEKE BOT', autor = '',
   const video = esVideo(buffer)
   return conTemporal(async tmp => {
     await fs.promises.writeFile(tmp('in'), buffer)
-    const ajustes = video ? [[15, 55], [10, 35], [8, 20], [5, 10]] : [[0, 80]]
+    // Los videos largos empiezan con menos calidad para no convertirlos dos veces
+    const todos = [[12, 50], [10, 35], [8, 20], [5, 10]]
+    const ajustes = video ? todos.slice(segundos > 20 ? 2 : segundos > 10 ? 1 : 0) : [[0, 80]]
     let out
     for (const [fps, q] of ajustes) {
       const filtro = [
@@ -94,7 +96,7 @@ export async function crearSticker(buffer, { pack = '💚 KEKE BOT', autor = '',
       await ffmpeg([
         ...(video ? ['-t', String(segundos)] : []), '-i', tmp('in'), '-vf', filtro, '-an',
         ...(video ? ['-loop', '0'] : ['-frames:v', '1']),
-        '-c:v', video ? 'libwebp_anim' : 'libwebp', '-q:v', String(q), tmp('out.webp')
+        '-c:v', video ? 'libwebp_anim' : 'libwebp', '-q:v', String(q), '-compression_level', '2', tmp('out.webp')
       ])
       out = await fs.promises.readFile(tmp('out.webp'))
       if (out.length <= LIMITE) return conExif(out, pack, autor)

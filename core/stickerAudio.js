@@ -6,10 +6,10 @@ export const MAX_SEG = 30
 
 export const prepararAudio = buffer => conTemporal(async tmp => {
   await fs.promises.writeFile(tmp('in'), buffer)
-  const log = await ffmpeg(['-i', tmp('in'), '-vn', '-t', String(MAX_SEG), '-c:a', 'libopus', '-b:a', '48k', '-ar', '48000', '-ac', '1', tmp('out.ogg')])
+  const log = await ffmpeg(['-i', tmp('in'), '-vn', '-t', String(MAX_SEG), '-c:a', 'aac', '-b:a', '64k', '-ar', '44100', '-ac', '1', '-movflags', '+faststart', tmp('out.m4a')])
   const t = [...String(log).matchAll(/time=(\d+):(\d+):([\d.]+)/g)].pop()
   const seconds = t ? Math.max(1, Math.ceil(t[1] * 3600 + t[2] * 60 + Number(t[3]))) : MAX_SEG
-  return { buffer: await fs.promises.readFile(tmp('out.ogg')), mimetype: 'audio/ogg; codecs=opus', seconds: Math.min(seconds, MAX_SEG) }
+  return { buffer: await fs.promises.readFile(tmp('out.m4a')), mimetype: 'audio/mp4', seconds: Math.min(seconds, MAX_SEG) }
 })
 
 const varint = n => {
