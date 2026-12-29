@@ -43,7 +43,7 @@ const CHANNEL_NAME = 'Keke Bot • Canal Oficial' // texto de "Reenviado de ..."
 const DUENOS = [
   '5219613627169@s.whatsapp.net',
   '155345393565872@lid',
-  '573019409307@s.whatsapp.net',
+  '573218826927@s.whatsapp.net',
   '188639879372966@lid',
   '528719632704@s.whatsapp.net'
 ]
