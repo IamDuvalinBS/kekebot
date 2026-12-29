@@ -1,6 +1,6 @@
 import { card } from '../../core/style.js'
 import { config } from '../../core/config.js'
-import { fmt, getTarget, tag } from '../../core/utils.js'
+import { fmt, getTarget, isBotJid, norm, tag } from '../../core/utils.js'
 import { getUser } from '../../core/database.js'
 import { SHOP, itemLevel, getBuff } from '../../core/economy.js'
 
@@ -8,9 +8,10 @@ export default {
   name: 'bal',
   aliases: ['balance', 'banco', 'cartera', 'saldo', 'dinero', 'money'],
   description: 'Ver tu balance (o el de otra persona)',
-  async run({ msg, sender, user, reply }) {
+  async run({ sock, msg, sender, user, reply }) {
     // Mención, mensaje respondido o tú mismo
-    const target = getTarget(msg) || sender
+    let target = getTarget(msg) || sender
+    if (isBotJid(sock, target)) target = norm(sock.user.id)
     const own = target === sender
     const u = own ? user : await getUser(target)
 
