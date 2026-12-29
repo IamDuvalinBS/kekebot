@@ -1,6 +1,6 @@
 // ═══════════ IA conversacional de Keke (Groq o Gemini) ═══════════
 // Todo vive en este archivo. Responde cuando:
-//   • te escriben por privado (cualquier mensaje sin comando)
+//   • te escriben por privado y dicen "keke"
 //   • en grupos: dicen "keke", mencionan al bot o responden a un mensaje suyo de IA
 // Necesita GEMINI_API_KEY (variable de entorno o core/config.js).
 import { isCmdBanned } from '../../core/bans.js'
@@ -689,7 +689,7 @@ export default {
     const replied = Boolean(ci?.stanzaId && sentIds.has(ci.stanzaId))
     const mentioned = (ci?.mentionedJid || []).some(j => isBotJid(sock, norm(j)))
     if (isGroup && !replied && !mentioned && !NAME_RE.test(body)) return false
-    if (!isGroup && !body && !replied) return false // en privado un audio suelto sin texto se ignora
+    if (!isGroup && !NAME_RE.test(body)) return false // en privado solo responde si dicen "keke"
 
     if (Date.now() - (lastReply.get(from) || 0) < COOLDOWN_MS) return false
     keep(lastReply, from, Date.now())
