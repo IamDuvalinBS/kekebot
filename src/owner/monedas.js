@@ -1,14 +1,17 @@
 import { card, usage, money } from '../../core/style.js'
-import { parseAmount, getTarget, tag } from '../../core/utils.js'
+import { parseAmount, getTarget, isBotJid, norm, tag } from '../../core/utils.js'
 import { User, getUser, addCoins } from '../../core/database.js'
 import { resolveIds } from '../../core/bans.js'
 
 // Devuelve la persona mencionada/respondida y la cantidad
 async function leer({ sock, msg, from, args }) {
-  const target = getTarget(msg)
+  let target = getTarget(msg)
+  // El número del bot puede llegar como @lid: se usa siempre la misma cuenta
+  if (target && isBotJid(sock, target)) target = norm(sock.user.id)
   const raw = args.find(a => !a.startsWith('@'))
   if (!target || !raw) return null
-  const ids = await resolveIds(sock, from, target)
+  const own = target === norm(sock.user.id)
+  const ids = own ? [target] : await resolveIds(sock, from, target)
   const found = await User.findOne({ jid: { $in: ids } })
   const user = found || (await getUser(target))
   const amount = parseAmount(raw, user.coins + (user.bank || 0)) // "all" = todo lo que tiene
