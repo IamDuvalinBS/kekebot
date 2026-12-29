@@ -677,6 +677,7 @@ export default {
 
     const hasAudio = Boolean(msg.message?.audioMessage)
     if (!body && !hasAudio) return false
+    if (msg.key.fromMe && sentIds.has(msg.key.id)) return false // nunca se responde a sí misma
     if (/^(aceptar|rechazar)\s*keke$/i.test(body)) return false // respuestas de .marry
 
     if (body) remember(from, sender, msg.pushName, body) // memoria del chat (para resúmenes)
