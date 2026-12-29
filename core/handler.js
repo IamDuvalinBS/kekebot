@@ -80,7 +80,10 @@ export async function handleMessage(sock, msg) {
   const name = rawName?.toLowerCase()
   const cmd = name ? registry.commands.get(name) : undefined
 
-  if (fromMe && !cmd) return
+  // Desde el número del bot: la IA solo atiende si escribes "keke" en un grupo.
+  // Lo que envía el propio bot llega como 'append' y no pasa por aquí.
+  const llamaIA = fromMe && !cmd && !prefix && isGroup && !sock.esSubbot && /\bkeke(?:\s*bot)?\b/i.test(body)
+  if (fromMe && !cmd && !llamaIA) return
 
   // ───── Bot apagado en este grupo (.keke off): solo responde a .keke ─────
   const chat = isGroup ? await getChat(from) : null
@@ -103,6 +106,7 @@ export async function handleMessage(sock, msg) {
 
   // Hooks sin comando (afk, mute, AceptarKeke...). Si devuelven true, se corta.
   for (const p of registry.befores) {
+    if (llamaIA && p.category !== 'ia') continue
     if (funado && p.category !== 'grupos') continue
     // En los subbots la IA no contesta sola: respondería a los contactos de quien lo vinculó
     if (sock.esSubbot && p.category === 'ia') continue
