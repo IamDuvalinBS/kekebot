@@ -3,6 +3,7 @@
 //   • te escriben por privado y dicen "keke"
 //   • en grupos: dicen "keke", mencionan al bot o responden a un mensaje suyo de IA
 // Necesita GEMINI_API_KEY (variable de entorno o core/config.js).
+import { programar } from '../../core/programar.js'
 import { isCmdBanned } from '../../core/bans.js'
 import { config } from '../../core/config.js'
 import { registry } from '../../core/loader.js'
@@ -691,6 +692,9 @@ export default {
     const mentioned = (ci?.mentionedJid || []).some(j => isBotJid(sock, norm(j)))
     if (isGroup && !replied && !mentioned && !NAME_RE.test(body)) return false
     if (!isGroup && !NAME_RE.test(body)) return false // en privado solo responde si dicen "keke"
+
+    // Abrir/cerrar más tarde (no pasa por la IA)
+    if (await programar(ctx)) return true
 
     if (Date.now() - (lastReply.get(from) || 0) < COOLDOWN_MS) return false
     keep(lastReply, from, Date.now())
